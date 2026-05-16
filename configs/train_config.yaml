@@ -10,6 +10,14 @@ data:
   synthetic_dir: data/synthetic
   processed_dir: data/processed
 
+synthetic:
+  seed: 42
+  temperature: 0.35
+  sequence_min_frames: 60
+  sequence_max_frames: 300
+  output_path: data/synthetic/synthetic_face_rig.npz
+  metadata_path: data/synthetic/synthetic_face_rig_metadata.json
+
 training:
   batch_size: 256
   epochs: 50

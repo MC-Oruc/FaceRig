@@ -20,6 +20,18 @@ Parameter based NPC face rig training workspace.
 .\.venv\Scripts\python.exe -m streamlit run src\facerig\ui\app.py
 ```
 
+Synthetic data options:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\generate_synthetic_data.py --frames 50000 --seed 42 --temperature 0.35
+```
+
+Synthetic data docs:
+
+```text
+docs/sentetik_veri_uretimi.md
+```
+
 ## Version Control Policy
 
 Final datasets and final model weights belong in Git when they are part of the deliverable.
