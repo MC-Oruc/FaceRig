@@ -27,6 +27,7 @@ from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
 from facerig.training.export_onnx import export_onnx
 from facerig.training.train import TrainingRunConfig, resolve_device, train_model
 from facerig.ui.inference import (
+    blendshape_rows,
     build_input_vector,
     default_emotion_values,
     default_style_values,
@@ -34,7 +35,7 @@ from facerig.ui.inference import (
     run_inference,
 )
 
-CONFIG_PATH = Path("configs/train_config.yaml")
+CONFIG_PATH = ROOT / "configs" / "train_config.yaml"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
@@ -117,7 +118,7 @@ def infer(request: InferenceRequest) -> dict:
     output = run_inference(load_result.model, input_vector)
     return {
         "blendshape_values": output.tolist(),
-        "blendshape_rows": _blendshape_rows(output),
+        "blendshape_rows": blendshape_rows(output),
         "model_message": load_result.message,
     }
 
@@ -301,14 +302,10 @@ def _load_config(path: Path = CONFIG_PATH) -> dict:
 
 
 def _read_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _blendshape_rows(values: np.ndarray) -> list[dict[str, float | str]]:
-    return [
-        {"blendshape": name, "value": float(values[index])}
-        for index, name in enumerate(BLENDSHAPE_NAMES)
-    ]
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to read {path}: {exc}") from exc
 
 
 def _resolve_device_label(device: str) -> str:

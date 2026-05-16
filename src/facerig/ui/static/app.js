@@ -9,6 +9,7 @@ const state = {
   frame: 0,
   playing: false,
   playTimer: null,
+  inferring: false,
   rig: null,
   lossChart: null,
   metricsChart: null,
@@ -86,7 +87,12 @@ async function init() {
     initRig();
     await inferStep();
   }, 100);
-  setInterval(refreshTraining, 1000);
+  setInterval(() => {
+    const trainingTab = document.querySelector('.tab[data-tab="training"]');
+    if (trainingTab && trainingTab.classList.contains("active")) {
+      refreshTraining();
+    }
+  }, 1000);
 }
 
 function buildEmotionControls() {
@@ -130,9 +136,10 @@ function setupButtons() {
     state.playing = !state.playing;
     $("playBtn").textContent = state.playing ? "Pause" : "Play";
     if (state.playing) {
-      state.playTimer = setInterval(inferStep, Math.max(30, state.deltaTime * 1000));
+      schedulePlayStep();
     } else {
-      clearInterval(state.playTimer);
+      clearTimeout(state.playTimer);
+      state.playTimer = null;
     }
   });
   $("startTrainBtn").addEventListener("click", startTraining);
@@ -144,7 +151,17 @@ function setupButtons() {
   $("exportBtn").addEventListener("click", exportOnnx);
 }
 
+function schedulePlayStep() {
+  if (!state.playing) return;
+  state.playTimer = setTimeout(async () => {
+    await inferStep();
+    schedulePlayStep();
+  }, Math.max(30, state.deltaTime * 1000));
+}
+
 async function inferStep() {
+  if (state.inferring) return;
+  state.inferring = true;
   try {
     const result = await api("/api/infer", {
       method: "POST",
@@ -158,22 +175,33 @@ async function inferStep() {
     });
     state.previous = result.blendshape_values;
     state.frame += 1;
-    state.timeSinceUpdate += state.deltaTime;
+    state.timeSinceUpdate = Math.min(state.timeSinceUpdate + state.deltaTime, 5.0);
+    $("modelMessage").textContent = result.model_message || "";
     $("frameInfo").textContent = `frame=${state.frame} time_since_update=${state.timeSinceUpdate.toFixed(3)}s`;
     updateBars();
     updateTable();
     updateRig();
   } catch (error) {
     $("frameInfo").textContent = error.message;
+  } finally {
+    state.inferring = false;
   }
 }
 
 function updateTable() {
-  const rows = state.blendshapeNames.map((name, index) => {
+  const tbody = $("blendshapeTable").querySelector("tbody") || $("blendshapeTable").createTBody();
+  while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+  state.blendshapeNames.forEach((name, index) => {
     const value = state.previous[index] || 0;
-    return `<tr><td>${name}</td><td>${value.toFixed(4)}</td></tr>`;
-  }).join("");
-  $("blendshapeTable").innerHTML = `<thead><tr><th>blendshape</th><th>value</th></tr></thead><tbody>${rows}</tbody>`;
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    tdName.textContent = name;
+    const tdValue = document.createElement("td");
+    tdValue.textContent = value.toFixed(4);
+    tr.appendChild(tdName);
+    tr.appendChild(tdValue);
+    tbody.appendChild(tr);
+  });
 }
 
 function updateBars() {
@@ -184,11 +212,22 @@ function updateBars() {
     state.blendshapeNames.forEach((name, index) => {
       const row = document.createElement("div");
       row.className = "bar-row";
-      row.innerHTML = `
-        <div class="bar-label">${name}</div>
-        <div class="bar-track"><div class="bar-fill" id="bar-fill-${index}"></div></div>
-        <div class="bar-value" id="bar-val-${index}">0.000</div>
-      `;
+      const label = document.createElement("div");
+      label.className = "bar-label";
+      label.textContent = name;
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.id = `bar-fill-${index}`;
+      track.appendChild(fill);
+      const val = document.createElement("div");
+      val.className = "bar-value";
+      val.id = `bar-val-${index}`;
+      val.textContent = "0.000";
+      row.appendChild(label);
+      row.appendChild(track);
+      row.appendChild(val);
       container.appendChild(row);
     });
   }
@@ -374,6 +413,7 @@ function initRig() {
   let lastY = 0;
   renderer.domElement.addEventListener("pointerdown", (event) => {
     dragging = true; lastX = event.clientX; lastY = event.clientY;
+    renderer.domElement.setPointerCapture(event.pointerId);
   });
   renderer.domElement.addEventListener("pointermove", (event) => {
     if (!dragging) return;
@@ -396,7 +436,12 @@ function initRig() {
 function updateRig() {
   const rig = state.rig;
   if (!rig) return;
-  while (rig.root.children.length) rig.root.remove(rig.root.children[0]);
+  while (rig.root.children.length) {
+    const child = rig.root.children[0];
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) child.material.dispose();
+    rig.root.remove(child);
+  }
   const mats = {
     axis: new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.5 }),
     brow: new THREE.LineBasicMaterial({ color: 0xfbbf24 }), // amber
