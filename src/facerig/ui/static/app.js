@@ -426,34 +426,79 @@ function initRig() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setClearColor(0x000000, 0);
   
   // Ensure no duplicate canvases
   while (container.firstChild) container.removeChild(container.firstChild);
   container.appendChild(renderer.domElement);
   const root = new THREE.Group();
-  root.rotation.x = -0.05;
   scene.add(root);
-  let dragging = false;
+
+  let mode = null;
   let lastX = 0;
   let lastY = 0;
+  const panOffset = { x: 0, y: 0 };
+  const camDist = { current: 5.25 };
+  const spherical = { theta: 0, phi: -0.05 };
+
+  function applyCamera() {
+    const x = camDist.current * Math.sin(spherical.theta) * Math.cos(spherical.phi);
+    const y = camDist.current * Math.sin(spherical.phi);
+    const z = camDist.current * Math.cos(spherical.theta) * Math.cos(spherical.phi);
+    camera.position.set(x + panOffset.x, y + panOffset.y, z);
+    camera.lookAt(panOffset.x, panOffset.y, 0);
+    camera.updateProjectionMatrix();
+  }
+
   renderer.domElement.addEventListener("pointerdown", (event) => {
-    dragging = true; lastX = event.clientX; lastY = event.clientY;
+    if (event.button === 1 || event.button === 2) {
+      event.preventDefault();
+    }
+    mode = event.shiftKey ? "pan" : "orbit";
+    lastX = event.clientX;
+    lastY = event.clientY;
     renderer.domElement.setPointerCapture(event.pointerId);
   });
+
   renderer.domElement.addEventListener("pointermove", (event) => {
-    if (!dragging) return;
-    root.rotation.y += (event.clientX - lastX) * 0.01;
-    root.rotation.x += (event.clientY - lastY) * 0.008;
-    lastX = event.clientX; lastY = event.clientY;
+    if (!mode) return;
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+
+    if (mode === "orbit") {
+      spherical.theta -= dx * 0.008;
+      spherical.phi += dy * 0.006;
+      spherical.phi = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, spherical.phi));
+    } else if (mode === "pan") {
+      const scale = camDist.current * 0.0012;
+      panOffset.x -= dx * scale;
+      panOffset.y += dy * scale;
+    }
+    applyCamera();
     renderRig();
   });
-  renderer.domElement.addEventListener("pointerup", () => { dragging = false; });
+
+  renderer.domElement.addEventListener("pointerup", () => { mode = null; });
+
+  renderer.domElement.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    camDist.current += event.deltaY * 0.005;
+    camDist.current = Math.max(1.5, Math.min(15, camDist.current));
+    applyCamera();
+    renderRig();
+  }, { passive: false });
+
+  renderer.domElement.addEventListener("contextmenu", (event) => event.preventDefault());
+
   window.addEventListener("resize", () => {
     renderer.setSize(container.clientWidth, container.clientHeight);
     camera.aspect = container.clientWidth / container.clientHeight;
-    camera.updateProjectionMatrix();
+    applyCamera();
     renderRig();
   });
+  applyCamera();
   state.rig = { scene, camera, renderer, root };
   updateRig();
 }
@@ -467,17 +512,32 @@ function updateRig() {
     if (child.material) child.material.dispose();
     rig.root.remove(child);
   }
+  const pointGeo = new THREE.SphereGeometry(0.028, 10, 8);
+
+  function lineWithMarkers(points, material, pointMaterial) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+    rig.root.add(new THREE.Line(geometry, material));
+    if (pointMaterial) {
+      for (const p of points) {
+        const dot = new THREE.Mesh(pointGeo, pointMaterial);
+        dot.position.set(p[0], p[1], p[2]);
+        rig.root.add(dot);
+      }
+    }
+  }
+
   const mats = {
-    axis: new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.5 }),
-    brow: new THREE.LineBasicMaterial({ color: 0xfbbf24 }), // amber
-    eye: new THREE.LineBasicMaterial({ color: 0x06b6d4 }), // cyan
-    cheek: new THREE.LineBasicMaterial({ color: 0xec4899 }), // pink
-    nose: new THREE.LineBasicMaterial({ color: 0x8b5cf6 }), // violet
-    mouth: new THREE.LineBasicMaterial({ color: 0xf87171 }), // red-ish
+    axis: new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.4 }),
+    brow: new THREE.LineBasicMaterial({ color: 0xfbbf24, linewidth: 2 }),
+    eye: new THREE.LineBasicMaterial({ color: 0x06b6d4, linewidth: 2 }),
+    cheek: new THREE.LineBasicMaterial({ color: 0xec4899, linewidth: 2 }),
+    nose: new THREE.LineBasicMaterial({ color: 0x8b5cf6, linewidth: 2 }),
+    mouth: new THREE.LineBasicMaterial({ color: 0xf87171, linewidth: 2 }),
+    point: new THREE.MeshBasicMaterial({ color: 0xf8fafc }),
   };
   line([[-1.35, 0, -0.25], [1.35, 0, -0.25]], mats.axis);
   line([[0, -1, -0.25], [0, 1, -0.25]], mats.axis);
-  drawRigLines(mats);
+  drawRigLines(mats, lineWithMarkers);
   renderRig();
 }
 
@@ -491,24 +551,24 @@ function line(points, material) {
   state.rig.root.add(new THREE.Line(geometry, material));
 }
 
-function drawRigLines(m) {
-  line([[-0.85, 0.58 + v("browOuterUp_L") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_L") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_L") * 0.24, 0.05]], m.brow);
-  line([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_R") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_R") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUp_R") * 0.34, 0]], m.brow);
+function drawRigLines(m, draw) {
+  draw([[-0.85, 0.58 + v("browOuterUp_L") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_L") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_L") * 0.24, 0.05]], m.brow, m.point);
+  draw([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_R") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_R") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUp_R") * 0.34, 0]], m.brow, m.point);
   [[-0.5, "L"], [0.5, "R"]].forEach(([cx, side]) => {
     const h = 0.07 + v(`eyeWide_${side}`) * 0.25 - v(`eyeSquint_${side}`) * 0.12;
     const z = 0.12 + v(`eyeWide_${side}`) * 0.18;
-    line([[cx - 0.24, 0.22, z], [cx, 0.22 + h, z + 0.05], [cx + 0.24, 0.22, z], [cx, 0.22 - h * 0.55, z + 0.02], [cx - 0.24, 0.22, z]], m.eye);
+    draw([[cx - 0.24, 0.22, z], [cx, 0.22 + h, z + 0.05], [cx + 0.24, 0.22, z], [cx, 0.22 - h * 0.55, z + 0.02], [cx - 0.24, 0.22, z]], m.eye, m.point);
   });
-  line([[-0.76, -0.08, v("cheekSquint_L") * 0.42], [-0.42, -0.05 + v("cheekSquint_L") * 0.16, v("cheekSquint_L") * 0.46]], m.cheek);
-  line([[0.42, -0.05 + v("cheekSquint_R") * 0.16, v("cheekSquint_R") * 0.46], [0.76, -0.08, v("cheekSquint_R") * 0.42]], m.cheek);
+  draw([[-0.76, -0.08, v("cheekSquint_L") * 0.42], [-0.42, -0.05 + v("cheekSquint_L") * 0.16, v("cheekSquint_L") * 0.46]], m.cheek, m.point);
+  draw([[0.42, -0.05 + v("cheekSquint_R") * 0.16, v("cheekSquint_R") * 0.46], [0.76, -0.08, v("cheekSquint_R") * 0.42]], m.cheek, m.point);
   const sneer = (v("noseSneer_L") + v("noseSneer_R")) * 0.5;
-  line([[0, 0.2, 0.18], [-0.08 - v("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose);
+  draw([[0, 0.2, 0.18], [-0.08 - v("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose, m.point);
   const leftX = -0.34 - v("mouthStretch_L") * 0.3 - v("mouthDimple_L") * 0.1;
   const rightX = 0.34 + v("mouthStretch_R") * 0.3 + v("mouthDimple_R") * 0.1;
   const centerY = -0.48 + v("mouthUpperUp") * 0.16 - ((v("mouthPress_L") + v("mouthPress_R")) * 0.5) * 0.08;
   const leftY = -0.48 + v("mouthSmile_L") * 0.28 - v("mouthFrown_L") * 0.28;
   const rightY = -0.48 + v("mouthSmile_R") * 0.28 - v("mouthFrown_R") * 0.28;
-  line([[leftX, leftY, 0.25], [-0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [0, centerY, 0.34], [0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [rightX, rightY, 0.25]], m.mouth);
+  draw([[leftX, leftY, 0.25], [-0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [0, centerY, 0.34], [0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [rightX, rightY, 0.25]], m.mouth, m.point);
 }
 
 function renderRig() {

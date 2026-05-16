@@ -167,7 +167,11 @@ main {
 }
 
 .inference-grid {
-  grid-template-columns: 300px 1fr 420px;
+  grid-template-columns: 300px 1fr 1fr;
+}
+
+.inference-grid > .controls {
+  grid-row: 1 / -1;
 }
 
 .controls, section, .metric-card {
@@ -391,6 +395,21 @@ canvas {
   box-sizing: border-box;
 }
 
+#rigContainer canvas {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  min-height: unset;
+}
+  width: 100%;
+  min-height: 240px;
+  background: #000;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  display: block;
+  box-sizing: border-box;
+}
+
 .viz-row {
   height: 320px;
   margin: 16px 0 20px;
@@ -457,11 +476,17 @@ canvas {
   font-size: 0.7rem;
 }
 
+.inference-grid > .preview-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 #rigContainer {
   height: 500px;
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: radial-gradient(circle at center, #1e293b 0%, #020617 100%);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.95) 0%, rgba(30, 41, 59, 0.9) 50%, rgba(15, 23, 42, 0.95) 100%);
   overflow: hidden;
   position: relative;
 }
@@ -471,7 +496,8 @@ canvas {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent 80%, rgba(0,0,0,0.4));
+  border-radius: 12px;
+  background: radial-gradient(ellipse at center, transparent 60%, rgba(2, 6, 23, 0.25) 100%);
 }
 
 .table-wrap {
@@ -580,5 +606,13 @@ pre {
 @media (max-width: 1200px) {
   .inference-grid {
     grid-template-columns: 1fr;
+  }
+  .inference-grid > .controls {
+    grid-row: auto;
+    position: static;
+    max-height: none;
+  }
+  #rigContainer {
+    height: 400px;
   }
 }
