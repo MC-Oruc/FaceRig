@@ -81,6 +81,7 @@ async function init() {
   $("deviceBadge").textContent = `device: auto -> ${status.device.auto}`;
   buildEmotionControls();
   setupButtons();
+  updateSliderFill($("styleA"));
   updateBars();
   updateTable();
   setTimeout(async () => {
@@ -97,30 +98,54 @@ async function init() {
 
 function buildEmotionControls() {
   const container = $("emotionControls");
-  container.innerHTML = "";
+  while (container.firstChild) container.removeChild(container.firstChild);
   state.emotionNames.forEach((name, index) => {
-    const label = document.createElement("label");
+    const card = document.createElement("div");
+    card.className = "emotion-slider";
+    if (state.emotion[index] > 0.001) card.classList.add("active");
+    const header = document.createElement("div");
+    header.className = "slider-header";
+    const label = document.createElement("span");
+    label.className = "slider-name";
     label.textContent = name;
+    const badge = document.createElement("span");
+    badge.className = "slider-value";
+    badge.id = `emo-val-${index}`;
+    badge.textContent = state.emotion[index].toFixed(2);
+    header.appendChild(label);
+    header.appendChild(badge);
     const input = document.createElement("input");
     input.type = "range";
     input.min = "0";
     input.max = "1";
     input.step = "0.001";
     input.value = state.emotion[index];
+    updateSliderFill(input);
     input.addEventListener("input", async () => {
       state.emotion[index] = Number(input.value);
       state.timeSinceUpdate = 0;
+      badge.textContent = state.emotion[index].toFixed(2);
+      updateSliderFill(input);
+      card.classList.toggle("active", state.emotion[index] > 0.001);
       await inferStep();
     });
-    label.appendChild(input);
-    container.appendChild(label);
+    card.appendChild(header);
+    card.appendChild(input);
+    container.appendChild(card);
   });
+}
+
+function updateSliderFill(input) {
+  const pct = ((input.value - input.min) / (input.max - input.min)) * 100;
+  input.style.background = `linear-gradient(to right, rgba(251,191,36,0.7) ${pct}%, rgba(51,65,85,0.4) ${pct}%)`;
 }
 
 function setupButtons() {
   $("styleA").addEventListener("input", () => {
     const value = Number($("styleA").value);
     state.style = [value, 1 - value];
+    $("styleAVal").textContent = value.toFixed(2);
+    updateSliderFill($("styleA"));
   });
   $("deltaTime").addEventListener("change", () => {
     state.deltaTime = Number($("deltaTime").value);

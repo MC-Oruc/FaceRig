@@ -37,10 +37,12 @@
           <div class="divider"></div>
           
           <h2>Style & Timing</h2>
-          <div class="input-group">
-            <label>Style Alpha
-              <input id="styleA" type="range" min="0" max="1" value="0.5" step="0.001">
-            </label>
+          <div class="style-slider-wrap">
+            <div class="slider-header">
+              <span class="slider-name">Style Alpha</span>
+              <span class="slider-value" id="styleAVal">0.50</span>
+            </div>
+            <input id="styleA" type="range" min="0" max="1" value="0.5" step="0.001">
           </div>
           <div class="input-group">
             <label>Delta Time (s)
