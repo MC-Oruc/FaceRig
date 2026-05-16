@@ -663,6 +663,137 @@ pre {
   margin: 0;
 }
 
+.train-layout {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 28px;
+  align-items: start;
+}
+
+.train-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.train-left .train-form {
+  margin-bottom: 16px;
+  gap: 12px;
+}
+
+.train-left .train-form .input-group {
+  margin-bottom: 0;
+}
+
+.train-left .button-row {
+  margin: 0;
+}
+
+.train-right {
+  min-width: 0;
+}
+
+.train-right .metrics-row {
+  margin: 0 0 12px;
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.train-right .metric-card {
+  padding: 10px 12px;
+}
+
+.train-right .metric-card strong {
+  font-size: 1rem;
+}
+
+.train-right progress {
+  margin: 0;
+}
+
+.bottom-row {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 24px;
+  margin-top: 24px;
+  align-items: stretch;
+}
+
+.bottom-left {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.bottom-left canvas {
+  width: 100% !important;
+  height: 240px !important;
+  min-height: 240px !important;
+  max-height: 240px !important;
+  flex: 1;
+}
+
+.bottom-right {
+  display: flex;
+  flex-direction: column;
+}
+
+.bottom-right h2 {
+  margin: 0 0 10px;
+}
+
+.bottom-right pre {
+  margin: 0;
+}
+
+.bottom-right .divider {
+  margin: 12px 0;
+}
+
+.collapsible-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+.collapsible-header h2 {
+  margin: 0;
+}
+
+.collapse-icon {
+  font-size: 0.6rem;
+  color: var(--accent-color);
+  background: rgba(251, 191, 36, 0.1);
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.collapsible-header:hover .collapse-icon {
+  background: rgba(251, 191, 36, 0.2);
+}
+
+.collapsible-header.open .collapse-icon {
+  transform: rotate(90deg);
+}
+
+.collapsible-body {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 0.35s ease, margin-top 0.35s ease;
+  margin-top: 0;
+}
+
+.collapsible-body.open {
+  max-height: 300px;
+  margin-top: 12px;
+}
+
 @media (max-width: 1200px) {
   .inference-grid {
     grid-template-columns: 1fr;
@@ -671,6 +802,15 @@ pre {
     grid-row: auto;
     position: static;
     max-height: none;
+  }
+  .train-layout {
+    grid-template-columns: 1fr;
+  }
+  .train-right .metrics-row {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+  .bottom-row {
+    grid-template-columns: 1fr;
   }
   #rigContainer {
     height: 400px;

@@ -20,9 +20,7 @@
 
   <nav class="tabs">
     <button class="tab active" data-tab="inference">INFERENCE</button>
-    <button class="tab" data-tab="data">DATASET</button>
-    <button class="tab" data-tab="training">TRAINING</button>
-    <button class="tab" data-tab="export">EXPORT</button>
+    <button class="tab" data-tab="training">PIPELINE</button>
     <button class="tab" data-tab="metrics">ANALYTICS</button>
   </nav>
 
@@ -33,9 +31,7 @@
         <aside class="controls">
           <h2>Emotion Parameters</h2>
           <div id="emotionControls"></div>
-          
           <div class="divider"></div>
-          
           <h2>Style & Timing</h2>
           <div class="style-slider-wrap">
             <div class="slider-header">
@@ -49,7 +45,6 @@
               <input id="deltaTime" type="number" min="0.001" max="0.2" value="0.033" step="0.001">
             </label>
           </div>
-          
           <div class="button-row">
             <button id="stepBtn">STEP</button>
             <button id="playBtn">PLAY</button>
@@ -63,12 +58,7 @@
           <div id="blendshapeBars" class="bars-container"></div>
           <div class="table-wrap">
             <table id="blendshapeTable">
-              <thead>
-                <tr>
-                  <th>Blendshape</th>
-                  <th>Value</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Blendshape</th><th>Value</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -90,86 +80,65 @@
       </div>
     </section>
 
-    <!-- Data Section -->
-    <section id="data" class="panel">
-      <div class="section-card">
-        <h2>Dataset Overview</h2>
-        <pre id="dataInfo">Scanning dataset...</pre>
-      </div>
-    </section>
-
-    <!-- Training Section -->
+    <!-- Pipeline Section -->
     <section id="training" class="panel">
-      <h2>Training Configuration</h2>
-      <div class="train-form">
-        <div class="input-group">
-          <label>Epochs</label>
-          <input id="trainEpochs" type="number" min="1" max="500" value="50">
-        </div>
-        <div class="input-group">
-          <label>Batch Size</label>
-          <input id="trainBatch" type="number" min="1" max="8192" value="256">
-        </div>
-        <div class="input-group">
-          <label>Learning Rate</label>
-          <input id="trainLr" type="number" min="0.000001" max="1" value="0.001" step="0.0001">
-        </div>
-        <div class="input-group">
-          <label>Compute Device</label>
-          <select id="trainDevice">
-            <option value="auto">Auto-detect</option>
-            <option value="cpu">CPU</option>
-            <option value="cuda">CUDA (NVIDIA)</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="button-row">
-        <button id="startTrainBtn">START ENGINE</button>
-        <button id="stopTrainBtn" class="danger">ABORT</button>
-        <button id="clearTrainBtn" class="ghost">CLEAR LOGS</button>
-      </div>
-
-      <div class="metrics-row">
-        <div class="metric-card"><span>Status</span><strong id="trainStatus">IDLE</strong></div>
-        <div class="metric-card"><span>Device</span><strong id="trainActualDevice">N/A</strong></div>
-        <div class="metric-card"><span>Epoch</span><strong id="trainEpochMetric">0 / 0</strong></div>
-        <div class="metric-card"><span>Train Loss</span><strong id="trainLossMetric">—</strong></div>
-        <div class="metric-card"><span>Val Loss</span><strong id="valLossMetric">—</strong></div>
-      </div>
-
-      <div class="progress-container">
-        <progress id="trainProgress" max="1" value="0"></progress>
-      </div>
-
-      <div class="viz-row">
-        <canvas id="lossCanvas" width="920" height="320"></canvas>
-      </div>
-      
-      <div class="log-container">
-        <h2>Process Logs</h2>
-        <pre id="trainJson">Waiting for process...</pre>
-      </div>
-    </section>
-
-    <!-- Export Section -->
-    <section id="export" class="panel">
       <div class="section-card">
-        <h2>Model Export</h2>
-        <div class="export-actions" style="margin-bottom: 20px;">
-          <button id="exportBtn">EXPORT TO ONNX</button>
+        <div class="train-layout">
+          <div class="train-left">
+            <div class="train-form">
+              <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="500" value="50"></div>
+              <div class="input-group"><label>Batch Size</label><input id="trainBatch" type="number" min="1" max="8192" value="256"></div>
+              <div class="input-group"><label>Learning Rate</label><input id="trainLr" type="number" min="0.000001" max="1" value="0.001" step="0.0001"></div>
+              <div class="input-group"><label>Device</label>
+                <select id="trainDevice"><option value="auto">Auto</option><option value="cpu">CPU</option><option value="cuda">CUDA</option></select>
+              </div>
+            </div>
+            <div class="button-row">
+              <button id="startTrainBtn">START</button>
+              <button id="stopTrainBtn" class="danger">ABORT</button>
+              <button id="clearTrainBtn" class="ghost">CLEAR</button>
+              <button id="exportBtn" class="ghost">EXPORT ONNX</button>
+            </div>
+          </div>
+          <div class="train-right">
+            <div class="metrics-row">
+              <div class="metric-card"><span>Status</span><strong id="trainStatus">IDLE</strong></div>
+              <div class="metric-card"><span>Epoch</span><strong id="trainEpochMetric">0 / 0</strong></div>
+              <div class="metric-card"><span>Train Loss</span><strong id="trainLossMetric">—</strong></div>
+              <div class="metric-card"><span>Val Loss</span><strong id="valLossMetric">—</strong></div>
+              <div class="metric-card"><span>Device</span><strong id="trainActualDevice">N/A</strong></div>
+            </div>
+            <progress id="trainProgress" max="1" value="0"></progress>
+          </div>
         </div>
-        <pre id="exportInfo">Select export options...</pre>
+      </div>
+
+      <div class="bottom-row">
+        <div class="section-card bottom-left">
+          <canvas id="lossCanvas" width="920" height="240"></canvas>
+        </div>
+        <div class="section-card bottom-right">
+          <div class="collapsible-header" data-target="dataInfo">
+            <h2>Dataset</h2>
+            <span class="collapse-icon">&#9654;</span>
+          </div>
+          <div class="collapsible-body" id="dataInfoBody">
+            <pre id="dataInfo">Loading...</pre>
+          </div>
+          <div class="divider"></div>
+          <h2>Logs</h2>
+          <pre id="trainJson" style="max-height:160px">Waiting...</pre>
+          <div class="divider"></div>
+          <pre id="exportInfo" style="max-height:80px">Ready</pre>
+        </div>
       </div>
     </section>
 
-    <!-- Metrics Section -->
+    <!-- Analytics Section -->
     <section id="metrics" class="panel">
       <div class="section-card">
         <h2>Historical Analytics</h2>
-        <div class="viz-row">
-          <canvas id="metricsCanvas" width="920" height="320"></canvas>
-        </div>
+        <div class="viz-row"><canvas id="metricsCanvas" width="920" height="320"></canvas></div>
       </div>
       <div class="section-card">
         <h2>Raw Data</h2>

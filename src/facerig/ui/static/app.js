@@ -65,9 +65,11 @@ function setupTabs() {
       document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
       button.classList.add("active");
       $(button.dataset.tab).classList.add("active");
-      if (button.dataset.tab === "data") loadData();
       if (button.dataset.tab === "metrics") loadMetrics();
-      if (button.dataset.tab === "training") refreshTraining();
+      if (button.dataset.tab === "training") {
+        loadData();
+        refreshTraining();
+      }
     });
   });
 }
@@ -82,6 +84,7 @@ async function init() {
   buildEmotionControls();
   setupButtons();
   updateSliderFill($("styleA"));
+  setupCollapsibles();
   updateBars();
   updateTable();
   setTimeout(async () => {
@@ -138,6 +141,19 @@ function buildEmotionControls() {
 function updateSliderFill(input) {
   const pct = ((input.value - input.min) / (input.max - input.min)) * 100;
   input.style.background = `linear-gradient(to right, rgba(251,191,36,0.7) ${pct}%, rgba(51,65,85,0.4) ${pct}%)`;
+}
+
+function setupCollapsibles() {
+  document.querySelectorAll(".collapsible-header").forEach((header) => {
+    header.addEventListener("click", () => {
+      const targetId = header.dataset.target;
+      const body = $(`${targetId}Body`);
+      if (!body) return;
+      const isOpen = body.classList.contains("open");
+      body.classList.toggle("open", !isOpen);
+      header.classList.toggle("open", !isOpen);
+    });
+  });
 }
 
 function setupButtons() {
