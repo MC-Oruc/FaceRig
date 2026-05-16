@@ -281,7 +281,9 @@ async function startTraining() {
 
 async function refreshTraining() {
   const data = await api("/api/train/status");
-  $("trainStatus").textContent = data.status;
+  const statusEl = $("trainStatus");
+  statusEl.textContent = data.status;
+  statusEl.className = `status-${data.status}`;
   $("trainActualDevice").textContent = data.actual_device;
   const epochs = data.events.filter((event) => event.event === "epoch");
   const started = data.events.find((event) => event.event === "started");
@@ -458,6 +460,10 @@ function initRig() {
     lastX = event.clientX;
     lastY = event.clientY;
     renderer.domElement.setPointerCapture(event.pointerId);
+    const hint = $("rigHint");
+    if (hint && !hint.classList.contains("hidden")) {
+      hint.classList.add("hidden");
+    }
   });
 
   renderer.domElement.addEventListener("pointermove", (event) => {

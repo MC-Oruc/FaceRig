@@ -76,7 +76,13 @@
 
         <section class="preview-panel">
           <h2>3D Viewport</h2>
-          <div id="rigContainer"></div>
+          <div id="rigContainer">
+            <div id="rigHint" class="rig-hint">
+              <span>Drag: Orbit</span>
+              <span>Shift+Drag: Pan</span>
+              <span>Scroll: Zoom</span>
+            </div>
+          </div>
           <div class="panel-footer">
             <p id="frameInfo" class="muted">Ready</p>
           </div>
@@ -86,8 +92,8 @@
 
     <!-- Data Section -->
     <section id="data" class="panel">
-      <h2>Dataset Overview</h2>
-      <div class="data-container">
+      <div class="section-card">
+        <h2>Dataset Overview</h2>
         <pre id="dataInfo">Scanning dataset...</pre>
       </div>
     </section>
@@ -148,22 +154,25 @@
 
     <!-- Export Section -->
     <section id="export" class="panel">
-      <h2>Model Export</h2>
-      <div class="export-actions">
-        <button id="exportBtn">EXPORT TO ONNX</button>
-      </div>
-      <div class="log-container">
+      <div class="section-card">
+        <h2>Model Export</h2>
+        <div class="export-actions" style="margin-bottom: 20px;">
+          <button id="exportBtn">EXPORT TO ONNX</button>
+        </div>
         <pre id="exportInfo">Select export options...</pre>
       </div>
     </section>
 
     <!-- Metrics Section -->
     <section id="metrics" class="panel">
-      <h2>Historical Analytics</h2>
-      <div class="viz-row">
-        <canvas id="metricsCanvas" width="920" height="320"></canvas>
+      <div class="section-card">
+        <h2>Historical Analytics</h2>
+        <div class="viz-row">
+          <canvas id="metricsCanvas" width="920" height="320"></canvas>
+        </div>
       </div>
-      <div class="log-container">
+      <div class="section-card">
+        <h2>Raw Data</h2>
         <pre id="metricsInfo">Loading analytics...</pre>
       </div>
     </section>

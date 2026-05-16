@@ -383,6 +383,11 @@ input[type="number"]:focus, select:focus {
   flex-direction: column;
   gap: 8px;
   margin: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
 }
 
 canvas {
@@ -400,14 +405,6 @@ canvas {
   border: none !important;
   border-radius: 0 !important;
   min-height: unset;
-}
-  width: 100%;
-  min-height: 240px;
-  background: #000;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  display: block;
-  box-sizing: border-box;
 }
 
 .viz-row {
@@ -500,6 +497,45 @@ canvas {
   background: radial-gradient(ellipse at center, transparent 60%, rgba(2, 6, 23, 0.25) 100%);
 }
 
+.rig-hint {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 16px;
+  padding: 8px 16px;
+  background: rgba(2, 6, 23, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(51, 65, 85, 0.4);
+  border-radius: 8px;
+  z-index: 10;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+.rig-hint span {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
+.rig-hint span::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-color);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.rig-hint.hidden {
+  opacity: 0;
+}
+
 .table-wrap {
   height: 300px;
   overflow: auto;
@@ -587,11 +623,11 @@ pre {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: 0.75rem;
   line-height: 1.35;
-  background: #000;
+  background: rgba(15, 23, 42, 0.7);
   border: 1px solid var(--border-color);
   padding: 16px;
   border-radius: 8px;
-  color: #10b981; /* Green for logs */
+  color: #34d399;
   white-space: pre-wrap;
   overflow: auto;
   max-height: 360px;
@@ -601,6 +637,30 @@ pre {
 .muted {
   color: var(--text-secondary);
   font-size: 0.75rem;
+}
+
+.status-idle { color: var(--text-secondary); }
+.status-running { color: #22d3ee; }
+.status-stopping { color: #fb923c; }
+.status-stopped { color: #a78bfa; }
+.status-finished { color: #34d399; }
+.status-failed { color: #f87171; }
+
+.section-card {
+  background: var(--panel-bg);
+  border: 1px solid var(--border-color);
+  backdrop-filter: blur(8px);
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+}
+
+.section-card + .section-card {
+  margin-top: 24px;
+}
+
+.section-card pre {
+  margin: 0;
 }
 
 @media (max-width: 1200px) {
