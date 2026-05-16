@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
+import threading
 
 import torch
 from torch import nn
@@ -77,7 +79,14 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
     )
 
 
-def train_model(config: TrainingRunConfig) -> dict:
+ProgressCallback = Callable[[dict], None]
+
+
+def train_model(
+    config: TrainingRunConfig,
+    progress_callback: ProgressCallback | None = None,
+    stop_event: threading.Event | None = None,
+) -> dict:
     """Train the MLP and save checkpoint + metrics."""
 
     torch.manual_seed(config.seed)
@@ -113,11 +122,36 @@ def train_model(config: TrainingRunConfig) -> dict:
     history: list[dict] = []
     best_val_loss = float("inf")
     best_state: dict[str, torch.Tensor] | None = None
+    stopped = False
+
+    if progress_callback is not None:
+        progress_callback(
+            {
+                "event": "started",
+                "device": str(device),
+                "epochs": config.epochs,
+                "train_size": len(train_indices),
+                "validation_size": len(val_indices),
+            }
+        )
 
     for epoch in range(1, config.epochs + 1):
+        if stop_event is not None and stop_event.is_set():
+            stopped = True
+            break
+
         train_loss = _train_epoch(model, train_loader, loss_fn, optimizer, device)
+        if stop_event is not None and stop_event.is_set():
+            stopped = True
+
         val_loss = _evaluate(model, val_loader, loss_fn, device)
-        row = {"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss}
+        row = {
+            "epoch": epoch,
+            "train_loss": train_loss,
+            "val_loss": val_loss,
+            "best_val_loss": min(best_val_loss, val_loss),
+            "stopped": stopped,
+        }
         history.append(row)
 
         if val_loss < best_val_loss:
@@ -127,20 +161,43 @@ def train_model(config: TrainingRunConfig) -> dict:
         if _should_log(epoch, config):
             print(f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}")
 
+        if progress_callback is not None:
+            progress_callback({"event": "epoch", **row})
+
+        if stopped:
+            break
+
     if best_state is not None:
         model.load_state_dict(best_state)
 
-    metrics = {
-        "data_path": str(config.data_path),
-        "device": str(device),
-        "epochs": config.epochs,
-        "train_size": len(train_indices),
-        "validation_size": len(val_indices),
-        "best_val_loss": best_val_loss,
-        "final_train_loss": history[-1]["train_loss"],
-        "final_val_loss": history[-1]["val_loss"],
-        "history": history,
-    }
+    if not history:
+        metrics = {
+            "data_path": str(config.data_path),
+            "device": str(device),
+            "epochs": config.epochs,
+            "completed_epochs": 0,
+            "train_size": len(train_indices),
+            "validation_size": len(val_indices),
+            "best_val_loss": None,
+            "final_train_loss": None,
+            "final_val_loss": None,
+            "stopped": True,
+            "history": history,
+        }
+    else:
+        metrics = {
+            "data_path": str(config.data_path),
+            "device": str(device),
+            "epochs": config.epochs,
+            "completed_epochs": len(history),
+            "train_size": len(train_indices),
+            "validation_size": len(val_indices),
+            "best_val_loss": best_val_loss,
+            "final_train_loss": history[-1]["train_loss"],
+            "final_val_loss": history[-1]["val_loss"],
+            "stopped": stopped,
+            "history": history,
+        }
     checkpoint = {
         "model_state_dict": model.cpu().state_dict(),
         "model_config": {
@@ -161,6 +218,8 @@ def train_model(config: TrainingRunConfig) -> dict:
     config.metrics_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print(f"Checkpoint written: {config.checkpoint_path}")
     print(f"Metrics written: {config.metrics_path}")
+    if progress_callback is not None:
+        progress_callback({"event": "finished", **metrics})
     return metrics
 
 

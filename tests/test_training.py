@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 
 import numpy as np
@@ -75,3 +76,41 @@ class TrainingTests(unittest.TestCase):
         self.assertTrue(metrics_exists)
         self.assertTrue(onnx_exists)
         self.assertEqual(metrics["epochs"], 2)
+
+    def test_training_progress_callback_and_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_path = root / "synthetic.npz"
+            metadata_path = root / "synthetic_metadata.json"
+            checkpoint_path = root / "facerig_mlp.pt"
+            metrics_path = root / "metrics.json"
+            events: list[dict] = []
+            stop_event = threading.Event()
+
+            synthetic_config = SyntheticGenerationConfig(frame_count=160, seed=31)
+            synthetic_dataset = generate_dataset(synthetic_config)
+            save_dataset(synthetic_dataset, data_path, metadata_path, synthetic_config)
+
+            def on_progress(event: dict) -> None:
+                events.append(event)
+                if event.get("event") == "epoch":
+                    stop_event.set()
+
+            metrics = train_model(
+                TrainingRunConfig(
+                    data_path=data_path,
+                    checkpoint_path=checkpoint_path,
+                    metrics_path=metrics_path,
+                    epochs=5,
+                    batch_size=64,
+                    device="cpu",
+                    log_interval=1,
+                ),
+                progress_callback=on_progress,
+                stop_event=stop_event,
+            )
+
+        self.assertTrue(any(event.get("event") == "started" for event in events))
+        self.assertTrue(any(event.get("event") == "epoch" for event in events))
+        self.assertTrue(metrics["stopped"])
+        self.assertLess(metrics["completed_epochs"], 5)

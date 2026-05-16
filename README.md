@@ -32,6 +32,7 @@ Synthetic data docs:
 ```text
 docs/sentetik_veri_uretimi.md
 docs/model_egitimi.md
+docs/ui_katmani.md
 ```
 
 ## Version Control Policy
