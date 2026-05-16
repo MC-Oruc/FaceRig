@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=70", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "facerig"
+version = "0.1.0"
+description = "Training, synthetic data, extraction, and UI tools for parameter based NPC face rig experiments."
+requires-python = ">=3.14"
+dependencies = [
+  "mediapipe>=0.10",
+  "numpy>=1.26",
+  "onnx>=1.16",
+  "pandas>=2.2",
+  "pyyaml>=6.0",
+  "streamlit>=1.35",
+  "torch>=2.2",
+  "torchvision>=0.17"
+]
+
+[project.scripts]
+facerig-synthetic = "facerig.synthetic.generate:main"
+facerig-train = "facerig.training.train:main"
+facerig-export-onnx = "facerig.training.export_onnx:main"
+facerig-ui = "facerig.ui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100

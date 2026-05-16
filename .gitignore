@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editor / OS
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Local env
+.env
+.env.*
+!.env.example
+
+# Temporary data
+data/tmp/
+data/**/tmp/
+data/**/*.tmp
+data/**/*.cache
+
+# Temporary model outputs
+models/checkpoints/
+models/tmp/
+models/**/*.tmp
+models/**/*.cache
+*.ckpt
+
+# Logs and reports
+logs/
+runs/
+wandb/
+
+# UI cache
+.streamlit/secrets.toml

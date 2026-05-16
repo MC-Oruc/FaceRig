@@ -1,0 +1,20 @@
+model:
+  input_size: 35
+  hidden_size: 64
+  output_size: 24
+
+data:
+  synthetic_frame_count: 50000
+  fps: 30
+  raw_dir: data/raw
+  synthetic_dir: data/synthetic
+  processed_dir: data/processed
+
+training:
+  batch_size: 256
+  epochs: 50
+  learning_rate: 0.001
+
+export:
+  checkpoint_path: models/facerig_mlp.pt
+  onnx_path: models/facerig_mlp.onnx
