@@ -1,0 +1,450 @@
+const state = {
+  emotionNames: [],
+  blendshapeNames: [],
+  emotion: [],
+  previous: Array(24).fill(0),
+  deltaTime: 1 / 30,
+  timeSinceUpdate: 0,
+  style: [0.5, 0.5],
+  frame: 0,
+  playing: false,
+  playTimer: null,
+  rig: null,
+  lossChart: null,
+  metricsChart: null,
+};
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(text);
+  }
+  return response.json();
+}
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+function setJson(id, value, compact = false) {
+  $(id).textContent = JSON.stringify(value, null, compact ? 0 : 2);
+}
+
+function compactTrainingState(data) {
+  const events = data.events || [];
+  const epochs = events.filter((event) => event.event === "epoch");
+  const started = events.find((event) => event.event === "started");
+  const finished = events.find((event) => event.event === "finished");
+  const last = epochs[epochs.length - 1];
+  const total = started ? started.epochs : 0;
+
+  return {
+    status: data.status,
+    running: data.running,
+    device: data.actual_device,
+    epoch: last ? `${last.epoch}/${total}` : `0/${total}`,
+    train_loss: last ? Number(last.train_loss.toFixed(8)) : null,
+    val_loss: last ? Number(last.val_loss.toFixed(8)) : null,
+    best_val_loss: last ? Number(last.best_val_loss.toFixed(8)) : null,
+    stopped: last ? Boolean(last.stopped) : false,
+    checkpoint: finished ? finished.checkpoint : null,
+    onnx: finished ? finished.onnx : null,
+    error: data.error || null,
+  };
+}
+
+function setupTabs() {
+  document.querySelectorAll(".tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((item) => item.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      $(button.dataset.tab).classList.add("active");
+      if (button.dataset.tab === "data") loadData();
+      if (button.dataset.tab === "metrics") loadMetrics();
+      if (button.dataset.tab === "training") refreshTraining();
+    });
+  });
+}
+
+async function init() {
+  setupTabs();
+  const status = await api("/api/status");
+  state.emotionNames = status.emotion_names;
+  state.blendshapeNames = status.blendshape_names;
+  state.emotion = state.emotionNames.map((name) => (name === "neutral" ? 1 : 0));
+  $("deviceBadge").textContent = `device: auto -> ${status.device.auto}`;
+  buildEmotionControls();
+  setupButtons();
+  updateBars();
+  updateTable();
+  setTimeout(async () => {
+    initRig();
+    await inferStep();
+  }, 100);
+  setInterval(refreshTraining, 1000);
+}
+
+function buildEmotionControls() {
+  const container = $("emotionControls");
+  container.innerHTML = "";
+  state.emotionNames.forEach((name, index) => {
+    const label = document.createElement("label");
+    label.textContent = name;
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = "0";
+    input.max = "1";
+    input.step = "0.001";
+    input.value = state.emotion[index];
+    input.addEventListener("input", async () => {
+      state.emotion[index] = Number(input.value);
+      state.timeSinceUpdate = 0;
+      await inferStep();
+    });
+    label.appendChild(input);
+    container.appendChild(label);
+  });
+}
+
+function setupButtons() {
+  $("styleA").addEventListener("input", () => {
+    const value = Number($("styleA").value);
+    state.style = [value, 1 - value];
+  });
+  $("deltaTime").addEventListener("change", () => {
+    state.deltaTime = Number($("deltaTime").value);
+  });
+  $("stepBtn").addEventListener("click", inferStep);
+  $("resetBtn").addEventListener("click", async () => {
+    state.previous = Array(24).fill(0);
+    state.frame = 0;
+    state.timeSinceUpdate = 0;
+    await inferStep();
+  });
+  $("playBtn").addEventListener("click", () => {
+    state.playing = !state.playing;
+    $("playBtn").textContent = state.playing ? "Pause" : "Play";
+    if (state.playing) {
+      state.playTimer = setInterval(inferStep, Math.max(30, state.deltaTime * 1000));
+    } else {
+      clearInterval(state.playTimer);
+    }
+  });
+  $("startTrainBtn").addEventListener("click", startTraining);
+  $("stopTrainBtn").addEventListener("click", () => api("/api/train/stop", { method: "POST" }));
+  $("clearTrainBtn").addEventListener("click", () => {
+    setJson("trainJson", {}, true);
+    drawLoss([]);
+  });
+  $("exportBtn").addEventListener("click", exportOnnx);
+}
+
+async function inferStep() {
+  try {
+    const result = await api("/api/infer", {
+      method: "POST",
+      body: JSON.stringify({
+        emotion_values: state.emotion,
+        previous_blendshape: state.previous,
+        delta_time: state.deltaTime,
+        time_since_last_emotion_update: state.timeSinceUpdate,
+        style_values: state.style,
+      }),
+    });
+    state.previous = result.blendshape_values;
+    state.frame += 1;
+    state.timeSinceUpdate += state.deltaTime;
+    $("frameInfo").textContent = `frame=${state.frame} time_since_update=${state.timeSinceUpdate.toFixed(3)}s`;
+    updateBars();
+    updateTable();
+    updateRig();
+  } catch (error) {
+    $("frameInfo").textContent = error.message;
+  }
+}
+
+function updateTable() {
+  const rows = state.blendshapeNames.map((name, index) => {
+    const value = state.previous[index] || 0;
+    return `<tr><td>${name}</td><td>${value.toFixed(4)}</td></tr>`;
+  }).join("");
+  $("blendshapeTable").innerHTML = `<thead><tr><th>blendshape</th><th>value</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+function updateBars() {
+  const container = $("blendshapeBars");
+  if (!container) return;
+  
+  if (container.children.length === 0) {
+    state.blendshapeNames.forEach((name, index) => {
+      const row = document.createElement("div");
+      row.className = "bar-row";
+      row.innerHTML = `
+        <div class="bar-label">${name}</div>
+        <div class="bar-track"><div class="bar-fill" id="bar-fill-${index}"></div></div>
+        <div class="bar-value" id="bar-val-${index}">0.000</div>
+      `;
+      container.appendChild(row);
+    });
+  }
+
+  state.blendshapeNames.forEach((_, index) => {
+    const value = state.previous[index] || 0;
+    $(`bar-fill-${index}`).style.width = `${value * 100}%`;
+    $(`bar-val-${index}`).textContent = value.toFixed(3);
+  });
+}
+
+async function loadData() {
+  setJson("dataInfo", await api("/api/data"));
+}
+
+async function startTraining() {
+  const payload = {
+    epochs: Number($("trainEpochs").value),
+    batch_size: Number($("trainBatch").value),
+    learning_rate: Number($("trainLr").value),
+    device: $("trainDevice").value,
+  };
+  const data = await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
+  setJson("trainJson", compactTrainingState(data), true);
+}
+
+async function refreshTraining() {
+  const data = await api("/api/train/status");
+  $("trainStatus").textContent = data.status;
+  $("trainActualDevice").textContent = data.actual_device;
+  const epochs = data.events.filter((event) => event.event === "epoch");
+  const started = data.events.find((event) => event.event === "started");
+  const total = started ? started.epochs : 0;
+  const last = epochs[epochs.length - 1];
+  $("trainEpochMetric").textContent = last ? `${last.epoch}/${total}` : `0/${total}`;
+  $("trainLossMetric").textContent = last ? last.train_loss.toFixed(6) : "-";
+  $("valLossMetric").textContent = last ? last.val_loss.toFixed(6) : "-";
+  $("trainProgress").value = last && total ? last.epoch / total : 0;
+  drawLoss(epochs);
+  setJson("trainJson", compactTrainingState(data), true);
+}
+
+async function exportOnnx() {
+  setJson("exportInfo", await api("/api/export", { method: "POST", body: JSON.stringify({}) }));
+}
+
+async function loadMetrics() {
+  const data = await api("/api/metrics");
+  setJson("metricsInfo", data);
+  drawMetrics(data.history || []);
+}
+
+function drawLoss(rows) {
+  state.lossChart = updateLossChart(state.lossChart, $("lossCanvas"), rows, "Live Loss");
+}
+
+function drawMetrics(rows) {
+  state.metricsChart = updateLossChart(state.metricsChart, $("metricsCanvas"), rows, "Training Metrics");
+}
+
+function updateLossChart(chart, canvas, rows, title) {
+  if (!window.Chart) {
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "14px sans-serif";
+    ctx.fillText("Chart.js not loaded", 16, 28);
+    return chart;
+  }
+
+  const labels = rows.map((row, index) => `E${row.epoch || index + 1}`);
+  const trainLoss = rows.map((row) => Number.isFinite(row.train_loss) ? row.train_loss : null);
+  const valLoss = rows.map((row) => Number.isFinite(row.val_loss) ? row.val_loss : null);
+
+  const data = {
+    labels,
+    datasets: [
+      {
+        label: "Train Loss",
+        data: trainLoss,
+        borderColor: "#fbbf24",
+        backgroundColor: "rgba(251, 191, 36, 0.16)",
+        pointBackgroundColor: "#fbbf24",
+        pointRadius: rows.length <= 60 ? 3 : 0,
+        borderWidth: 2,
+        tension: 0.35,
+        fill: false,
+      },
+      {
+        label: "Val Loss",
+        data: valLoss,
+        borderColor: "#06b6d4",
+        backgroundColor: "rgba(6, 182, 212, 0.14)",
+        pointBackgroundColor: "#06b6d4",
+        pointRadius: rows.length <= 60 ? 3 : 0,
+        borderWidth: 2,
+        tension: 0.35,
+        fill: false,
+      },
+    ],
+  };
+
+  if (chart) {
+    chart.data = data;
+    chart.update("none");
+    return chart;
+  }
+
+  return new Chart(canvas, {
+    type: "line",
+    data,
+    options: {
+      animation: { duration: 180 },
+      maintainAspectRatio: false,
+      responsive: true,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        title: {
+          display: true,
+          text: title,
+          color: "#f8fafc",
+          align: "start",
+          font: { size: 13, weight: "600" },
+        },
+        legend: {
+          labels: {
+            color: "#cbd5e1",
+            usePointStyle: true,
+            boxWidth: 8,
+          },
+        },
+        tooltip: {
+          backgroundColor: "rgba(2, 6, 23, 0.95)",
+          borderColor: "rgba(148, 163, 184, 0.35)",
+          borderWidth: 1,
+          titleColor: "#f8fafc",
+          bodyColor: "#cbd5e1",
+          callbacks: {
+            label: (context) => `${context.dataset.label}: ${Number(context.raw).toExponential(4)}`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          ticks: { color: "#94a3b8", maxTicksLimit: 10 },
+          grid: { color: "rgba(51, 65, 85, 0.35)" },
+          border: { color: "rgba(148, 163, 184, 0.25)" },
+        },
+        y: {
+          ticks: {
+            color: "#94a3b8",
+            callback: (value) => Number(value).toExponential(1),
+          },
+          grid: { color: "rgba(51, 65, 85, 0.35)" },
+          border: { color: "rgba(148, 163, 184, 0.25)" },
+        },
+      },
+    },
+  });
+}
+
+function initRig() {
+  const container = $("rigContainer");
+  if (!container || container.clientWidth === 0) return;
+
+  const scene = new THREE.Scene();
+  const aspect = container.clientWidth / container.clientHeight || 1;
+  const camera = new THREE.PerspectiveCamera(36, aspect, 0.1, 100);
+  camera.position.set(0, 0.05, 5.25);
+  
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  
+  // Ensure no duplicate canvases
+  while (container.firstChild) container.removeChild(container.firstChild);
+  container.appendChild(renderer.domElement);
+  const root = new THREE.Group();
+  root.rotation.x = -0.05;
+  scene.add(root);
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  renderer.domElement.addEventListener("pointerdown", (event) => {
+    dragging = true; lastX = event.clientX; lastY = event.clientY;
+  });
+  renderer.domElement.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    root.rotation.y += (event.clientX - lastX) * 0.01;
+    root.rotation.x += (event.clientY - lastY) * 0.008;
+    lastX = event.clientX; lastY = event.clientY;
+    renderRig();
+  });
+  renderer.domElement.addEventListener("pointerup", () => { dragging = false; });
+  window.addEventListener("resize", () => {
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderRig();
+  });
+  state.rig = { scene, camera, renderer, root };
+  updateRig();
+}
+
+function updateRig() {
+  const rig = state.rig;
+  if (!rig) return;
+  while (rig.root.children.length) rig.root.remove(rig.root.children[0]);
+  const mats = {
+    axis: new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.5 }),
+    brow: new THREE.LineBasicMaterial({ color: 0xfbbf24 }), // amber
+    eye: new THREE.LineBasicMaterial({ color: 0x06b6d4 }), // cyan
+    cheek: new THREE.LineBasicMaterial({ color: 0xec4899 }), // pink
+    nose: new THREE.LineBasicMaterial({ color: 0x8b5cf6 }), // violet
+    mouth: new THREE.LineBasicMaterial({ color: 0xf87171 }), // red-ish
+  };
+  line([[-1.35, 0, -0.25], [1.35, 0, -0.25]], mats.axis);
+  line([[0, -1, -0.25], [0, 1, -0.25]], mats.axis);
+  drawRigLines(mats);
+  renderRig();
+}
+
+function v(name) {
+  const index = state.blendshapeNames.indexOf(name);
+  return Math.max(0, Math.min(1, state.previous[index] || 0));
+}
+
+function line(points, material) {
+  const geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  state.rig.root.add(new THREE.Line(geometry, material));
+}
+
+function drawRigLines(m) {
+  line([[-0.85, 0.58 + v("browOuterUp_L") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_L") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_L") * 0.24, 0.05]], m.brow);
+  line([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_R") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_R") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUp_R") * 0.34, 0]], m.brow);
+  [[-0.5, "L"], [0.5, "R"]].forEach(([cx, side]) => {
+    const h = 0.07 + v(`eyeWide_${side}`) * 0.25 - v(`eyeSquint_${side}`) * 0.12;
+    const z = 0.12 + v(`eyeWide_${side}`) * 0.18;
+    line([[cx - 0.24, 0.22, z], [cx, 0.22 + h, z + 0.05], [cx + 0.24, 0.22, z], [cx, 0.22 - h * 0.55, z + 0.02], [cx - 0.24, 0.22, z]], m.eye);
+  });
+  line([[-0.76, -0.08, v("cheekSquint_L") * 0.42], [-0.42, -0.05 + v("cheekSquint_L") * 0.16, v("cheekSquint_L") * 0.46]], m.cheek);
+  line([[0.42, -0.05 + v("cheekSquint_R") * 0.16, v("cheekSquint_R") * 0.46], [0.76, -0.08, v("cheekSquint_R") * 0.42]], m.cheek);
+  const sneer = (v("noseSneer_L") + v("noseSneer_R")) * 0.5;
+  line([[0, 0.2, 0.18], [-0.08 - v("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose);
+  const leftX = -0.34 - v("mouthStretch_L") * 0.3 - v("mouthDimple_L") * 0.1;
+  const rightX = 0.34 + v("mouthStretch_R") * 0.3 + v("mouthDimple_R") * 0.1;
+  const centerY = -0.48 + v("mouthUpperUp") * 0.16 - ((v("mouthPress_L") + v("mouthPress_R")) * 0.5) * 0.08;
+  const leftY = -0.48 + v("mouthSmile_L") * 0.28 - v("mouthFrown_L") * 0.28;
+  const rightY = -0.48 + v("mouthSmile_R") * 0.28 - v("mouthFrown_R") * 0.28;
+  line([[leftX, leftY, 0.25], [-0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [0, centerY, 0.34], [0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [rightX, rightY, 0.25]], m.mouth);
+}
+
+function renderRig() {
+  state.rig.renderer.render(state.rig.scene, state.rig.camera);
+}
+
+init().catch((error) => {
+  document.body.innerHTML = `<pre>${error.stack || error.message}</pre>`;
+});

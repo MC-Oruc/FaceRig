@@ -1,66 +1,57 @@
 # UI Katmani
 
-Streamlit UI, yerel gelistirme ve demo icin full lab olarak tasarlandi.
+UI katmani FastAPI backend ve vanilla HTML/CSS/JS frontend olarak tasarlandi.
 
 ## Calistirma
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run src\facerig\ui\app.py
+.\.venv\Scripts\python.exe scripts\run_ui.py
 ```
 
-## Sekmeler
+Adres:
+
+```text
+http://127.0.0.1:8000
+```
+
+## Bolumler
 
 ```text
 Inference -> emotion/style input, step/play/reset, blendshape output, 3D blendshape rig
 Data      -> sentetik veri ve metadata kontrolu
-Training  -> model egitimini UI uzerinden baslatma
-Export    -> checkpoint dosyasindan ONNX uretme
+Training  -> canli egitim kontrolu
+Export    -> ONNX export ve checker
 Metrics   -> train/validation loss gecmisi
 ```
 
-## Inference Akisi
+## Neden FastAPI
 
-Her frame icin input vektoru:
-
-```text
-7 emotion + 24 previous_blendshape + 2 time + 2 style = 35
-```
-
-Model output:
+FastAPI backend sayfayi yeniden render etmez. Frontend sadece gerekli DOM/canvas bolumlerini gunceller.
 
 ```text
-24 blendshape
+3D canvas sabit kalir
+training progress API polling ile gelir
+grafikler yeniden cizilir ama sayfa yenilenmez
+inference step sayfa rerun yapmaz
 ```
 
-Output clamp ve constraint sonrasi tekrar `previous_blendshape` olarak saklanir.
-
-## 3D Blendshape Rig
-
-Inference sekmesi Three.js tabanli sabit 3D cizgi rig kullanir. Amac gercek yuz taklidi degil, model ciktisinin hangi yuz bolgesini nasil etkiledigini okunur gostermektir.
+## API
 
 ```text
-kas       -> brow blendshape degerleri
-goz       -> eyeWide / eyeSquint
-agiz      -> smile / frown / press / stretch / upperUp
-yanak     -> cheekSquint
-burun     -> noseSneer
+GET  /
+GET  /api/status
+POST /api/infer
+GET  /api/data
+GET  /api/metrics
+POST /api/train/start
+POST /api/train/stop
+GET  /api/train/status
+POST /api/export
 ```
-
-Rig otomatik donmez. Sadece kullanici mouse ile dondurur. Her inference step sonrasi component key guncellenir, boylece preview ve blendshape tablosu ayni output vektorunu gosterir.
-
-## Model
-
-Varsayilan checkpoint:
-
-```text
-models/facerig_mlp.pt
-```
-
-ONNX runtime kullanilmaz. ONNX sekmesi sadece export ve checker icindir.
 
 ## Canli Egitim
 
-Training sekmesi modeli background thread icinde egitir. UI bu sirada canli olarak guncellenir.
+Training sekmesi modeli background thread icinde egitir.
 
 Gosterilenler:
 
@@ -71,16 +62,7 @@ epoch progress
 train loss
 validation loss
 loss grafigi
-epoch tablosu
-son metrik ozeti
-```
-
-Kontroller:
-
-```text
-Start Training
-Stop Training
-Clear Live View
+epoch tablosu / JSON state
 ```
 
 Stop istegi epoch ortasinda modeli sert kesmez. Mevcut epoch biter, sonra checkpoint ve metrics dosyasi kaydedilir.

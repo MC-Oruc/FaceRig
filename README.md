@@ -18,7 +18,7 @@ Parameter based NPC face rig training workspace.
 .\.venv\Scripts\python.exe scripts\generate_synthetic_data.py
 .\.venv\Scripts\python.exe scripts\train_model.py
 .\.venv\Scripts\python.exe scripts\export_onnx.py
-.\.venv\Scripts\python.exe -m streamlit run src\facerig\ui\app.py
+.\.venv\Scripts\python.exe scripts\run_ui.py
 ```
 
 Synthetic data options:

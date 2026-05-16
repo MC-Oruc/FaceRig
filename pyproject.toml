@@ -8,12 +8,13 @@ version = "0.1.0"
 description = "Training, synthetic data, extraction, and UI tools for parameter based NPC face rig experiments."
 requires-python = ">=3.14"
 dependencies = [
+  "fastapi>=0.120",
+  "httpx>=0.28",
   "mediapipe>=0.10",
   "numpy>=1.26",
   "onnx>=1.16",
   "pandas>=2.2",
   "pyyaml>=6.0",
-  "streamlit>=1.35",
   "torch>=2.2",
   "torchvision>=0.17"
 ]

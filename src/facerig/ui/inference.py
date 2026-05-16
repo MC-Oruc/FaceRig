@@ -1,4 +1,4 @@
-"""Inference helpers shared by the Streamlit UI and tests."""
+"""Inference helpers shared by the FastAPI UI and tests."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
         )
         model.load_state_dict(checkpoint["model_state_dict"])
         model.eval()
-    except Exception as exc:  # Streamlit should show the error instead of crashing.
+    except Exception as exc:
         return ModelLoadResult(None, None, f"Could not load model: {exc}")
 
     return ModelLoadResult(model, checkpoint, f"Loaded model: {checkpoint_path}")

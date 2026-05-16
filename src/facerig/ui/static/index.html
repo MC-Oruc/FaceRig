@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FaceRig Lab | Neo-Noir Edition</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>FACERIG LAB</h1>
+      <p>Neural Face Animation & Pipeline Suite</p>
+    </div>
+    <div id="deviceBadge" class="badge">DEVICE: ...</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="inference">INFERENCE</button>
+    <button class="tab" data-tab="data">DATASET</button>
+    <button class="tab" data-tab="training">TRAINING</button>
+    <button class="tab" data-tab="export">EXPORT</button>
+    <button class="tab" data-tab="metrics">ANALYTICS</button>
+  </nav>
+
+  <main>
+    <!-- Inference Section -->
+    <section id="inference" class="panel active">
+      <div class="grid inference-grid">
+        <aside class="controls">
+          <h2>Emotion Parameters</h2>
+          <div id="emotionControls"></div>
+          
+          <div class="divider"></div>
+          
+          <h2>Style & Timing</h2>
+          <div class="input-group">
+            <label>Style Alpha
+              <input id="styleA" type="range" min="0" max="1" value="0.5" step="0.001">
+            </label>
+          </div>
+          <div class="input-group">
+            <label>Delta Time (s)
+              <input id="deltaTime" type="number" min="0.001" max="0.2" value="0.033" step="0.001">
+            </label>
+          </div>
+          
+          <div class="button-row">
+            <button id="stepBtn">STEP</button>
+            <button id="playBtn">PLAY</button>
+            <button id="resetBtn">RESET</button>
+          </div>
+        </aside>
+
+        <section class="viz-panel">
+          <h2>Blendshape Output</h2>
+          <div id="blendshapeBars" class="bars-container"></div>
+          <div class="table-wrap">
+            <table id="blendshapeTable">
+              <thead>
+                <tr>
+                  <th>Blendshape</th>
+                  <th>Value</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="preview-panel">
+          <h2>3D Viewport</h2>
+          <div id="rigContainer"></div>
+          <div class="panel-footer">
+            <p id="frameInfo" class="muted">Ready</p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Data Section -->
+    <section id="data" class="panel">
+      <h2>Dataset Overview</h2>
+      <div class="data-container">
+        <pre id="dataInfo">Scanning dataset...</pre>
+      </div>
+    </section>
+
+    <!-- Training Section -->
+    <section id="training" class="panel">
+      <h2>Training Configuration</h2>
+      <div class="train-form">
+        <div class="input-group">
+          <label>Epochs</label>
+          <input id="trainEpochs" type="number" min="1" max="500" value="50">
+        </div>
+        <div class="input-group">
+          <label>Batch Size</label>
+          <input id="trainBatch" type="number" min="1" max="8192" value="256">
+        </div>
+        <div class="input-group">
+          <label>Learning Rate</label>
+          <input id="trainLr" type="number" min="0.000001" max="1" value="0.001" step="0.0001">
+        </div>
+        <div class="input-group">
+          <label>Compute Device</label>
+          <select id="trainDevice">
+            <option value="auto">Auto-detect</option>
+            <option value="cpu">CPU</option>
+            <option value="cuda">CUDA (NVIDIA)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="button-row">
+        <button id="startTrainBtn">START ENGINE</button>
+        <button id="stopTrainBtn" class="danger">ABORT</button>
+        <button id="clearTrainBtn" class="ghost">CLEAR LOGS</button>
+      </div>
+
+      <div class="metrics-row">
+        <div class="metric-card"><span>Status</span><strong id="trainStatus">IDLE</strong></div>
+        <div class="metric-card"><span>Device</span><strong id="trainActualDevice">N/A</strong></div>
+        <div class="metric-card"><span>Epoch</span><strong id="trainEpochMetric">0 / 0</strong></div>
+        <div class="metric-card"><span>Train Loss</span><strong id="trainLossMetric">—</strong></div>
+        <div class="metric-card"><span>Val Loss</span><strong id="valLossMetric">—</strong></div>
+      </div>
+
+      <div class="progress-container">
+        <progress id="trainProgress" max="1" value="0"></progress>
+      </div>
+
+      <div class="viz-row">
+        <canvas id="lossCanvas" width="920" height="320"></canvas>
+      </div>
+      
+      <div class="log-container">
+        <h2>Process Logs</h2>
+        <pre id="trainJson">Waiting for process...</pre>
+      </div>
+    </section>
+
+    <!-- Export Section -->
+    <section id="export" class="panel">
+      <h2>Model Export</h2>
+      <div class="export-actions">
+        <button id="exportBtn">EXPORT TO ONNX</button>
+      </div>
+      <div class="log-container">
+        <pre id="exportInfo">Select export options...</pre>
+      </div>
+    </section>
+
+    <!-- Metrics Section -->
+    <section id="metrics" class="panel">
+      <h2>Historical Analytics</h2>
+      <div class="viz-row">
+        <canvas id="metricsCanvas" width="920" height="320"></canvas>
+      </div>
+      <div class="log-container">
+        <pre id="metricsInfo">Loading analytics...</pre>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

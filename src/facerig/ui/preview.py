@@ -13,7 +13,7 @@ THREE_CDN = "https://unpkg.com/three@0.160.0/build/three.min.js"
 
 
 def preview_state_hash(values: np.ndarray) -> str:
-    """Return a short stable hash for Streamlit component keys."""
+    """Return a short stable hash for preview state tracking."""
 
     rounded = np.round(np.asarray(values, dtype=np.float32), 4)
     return hashlib.sha1(rounded.tobytes()).hexdigest()[:10]
