@@ -1,0 +1,22 @@
+{
+  "data_path": "data\\synthetic\\synthetic_face_rig.npz",
+  "device": "cuda",
+  "epochs": 2,
+  "train_size": 45000,
+  "validation_size": 5000,
+  "best_val_loss": 0.0026005576368421314,
+  "final_train_loss": 0.00580352971740067,
+  "final_val_loss": 0.0026005576368421314,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.05045778281821145,
+      "val_loss": 0.013086035609245301
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.00580352971740067,
+      "val_loss": 0.0026005576368421314
+    }
+  ]
+}

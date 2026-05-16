@@ -1,5 +1,259 @@
-"""Placeholder MLP training entry point."""
+"""Model training entry point for the face-rig MLP."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, Subset
+import yaml
+
+from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
+from facerig.models.mlp import FaceRigMLP
+from facerig.training.data import load_npz_dataset, split_indices
+
+
+@dataclass(frozen=True)
+class TrainingRunConfig:
+    data_path: Path = Path("data/synthetic/synthetic_face_rig.npz")
+    checkpoint_path: Path = Path("models/facerig_mlp.pt")
+    metrics_path: Path = Path("models/facerig_mlp_training_metrics.json")
+    input_size: int = 35
+    hidden_size: int = 64
+    output_size: int = 24
+    epochs: int = 50
+    batch_size: int = 256
+    learning_rate: float = 0.001
+    weight_decay: float = 0.0001
+    validation_split: float = 0.1
+    device: str = "auto"
+    num_workers: int = 0
+    log_interval: int = 10
+    seed: int = 42
 
 
 def main() -> None:
-    print("Model training placeholder. Expected input: data/processed or data/synthetic.")
+    args = _parse_args()
+    config = build_training_config(args)
+    train_model(config)
+
+
+def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
+    """Merge YAML config and CLI overrides into one training config."""
+
+    config_data = _load_yaml(args.config)
+    model_config = config_data.get("model", {})
+    training_config = config_data.get("training", {})
+    synthetic_config = config_data.get("synthetic", {})
+    export_config = config_data.get("export", {})
+
+    data_path = Path(args.data or synthetic_config.get("output_path", "data/synthetic/synthetic_face_rig.npz"))
+    checkpoint_path = Path(args.checkpoint or export_config.get("checkpoint_path", "models/facerig_mlp.pt"))
+    metrics_path = Path(
+        args.metrics
+        or training_config.get("metrics_path", "models/facerig_mlp_training_metrics.json")
+    )
+
+    return TrainingRunConfig(
+        data_path=data_path,
+        checkpoint_path=checkpoint_path,
+        metrics_path=metrics_path,
+        input_size=int(model_config.get("input_size", 35)),
+        hidden_size=int(model_config.get("hidden_size", 64)),
+        output_size=int(model_config.get("output_size", 24)),
+        epochs=int(args.epochs or training_config.get("epochs", 50)),
+        batch_size=int(args.batch_size or training_config.get("batch_size", 256)),
+        learning_rate=float(args.lr or training_config.get("learning_rate", 0.001)),
+        weight_decay=float(training_config.get("weight_decay", 0.0001)),
+        validation_split=float(training_config.get("validation_split", 0.1)),
+        device=str(args.device or training_config.get("device", "auto")),
+        num_workers=int(training_config.get("num_workers", 0)),
+        log_interval=int(training_config.get("log_interval", 10)),
+        seed=int(training_config.get("seed", 42)),
+    )
+
+
+def train_model(config: TrainingRunConfig) -> dict:
+    """Train the MLP and save checkpoint + metrics."""
+
+    torch.manual_seed(config.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(config.seed)
+    device = resolve_device(config.device)
+    bundle = load_npz_dataset(config.data_path, config.input_size, config.output_size)
+    train_indices, val_indices = split_indices(len(bundle.dataset), config.validation_split, config.seed)
+    loader_generator = torch.Generator().manual_seed(config.seed)
+
+    train_loader = DataLoader(
+        Subset(bundle.dataset, train_indices.tolist()),
+        batch_size=config.batch_size,
+        shuffle=True,
+        num_workers=config.num_workers,
+        generator=loader_generator,
+    )
+    val_loader = DataLoader(
+        Subset(bundle.dataset, val_indices.tolist()),
+        batch_size=config.batch_size,
+        shuffle=False,
+        num_workers=config.num_workers,
+    )
+
+    model = FaceRigMLP(config.input_size, config.hidden_size, config.output_size).to(device)
+    loss_fn = nn.MSELoss()
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=config.learning_rate,
+        weight_decay=config.weight_decay,
+    )
+
+    history: list[dict] = []
+    best_val_loss = float("inf")
+    best_state: dict[str, torch.Tensor] | None = None
+
+    for epoch in range(1, config.epochs + 1):
+        train_loss = _train_epoch(model, train_loader, loss_fn, optimizer, device)
+        val_loss = _evaluate(model, val_loader, loss_fn, device)
+        row = {"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss}
+        history.append(row)
+
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            best_state = {name: tensor.detach().cpu().clone() for name, tensor in model.state_dict().items()}
+
+        if _should_log(epoch, config):
+            print(f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}")
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+
+    metrics = {
+        "data_path": str(config.data_path),
+        "device": str(device),
+        "epochs": config.epochs,
+        "train_size": len(train_indices),
+        "validation_size": len(val_indices),
+        "best_val_loss": best_val_loss,
+        "final_train_loss": history[-1]["train_loss"],
+        "final_val_loss": history[-1]["val_loss"],
+        "history": history,
+    }
+    checkpoint = {
+        "model_state_dict": model.cpu().state_dict(),
+        "model_config": {
+            "input_size": config.input_size,
+            "hidden_size": config.hidden_size,
+            "output_size": config.output_size,
+        },
+        "training_config": _serializable_config(config),
+        "metrics": metrics,
+        "emotion_names": EMOTION_NAMES,
+        "blendshape_names": BLENDSHAPE_NAMES,
+        "dataset_metadata": bundle.metadata,
+    }
+
+    config.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    config.metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(checkpoint, config.checkpoint_path)
+    config.metrics_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    print(f"Checkpoint written: {config.checkpoint_path}")
+    print(f"Metrics written: {config.metrics_path}")
+    return metrics
+
+
+def resolve_device(requested: str) -> torch.device:
+    """Resolve `auto`, `cpu`, or `cuda` into a torch device."""
+
+    normalized = requested.lower()
+    if normalized == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if normalized == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+    if normalized not in {"cpu", "cuda"}:
+        raise ValueError("device must be auto, cpu, or cuda")
+    return torch.device(normalized)
+
+
+def _train_epoch(
+    model: FaceRigMLP,
+    loader: DataLoader,
+    loss_fn: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+) -> float:
+    model.train()
+    total_loss = 0.0
+    total_rows = 0
+    for x_batch, y_batch in loader:
+        x_batch = x_batch.to(device)
+        y_batch = y_batch.to(device)
+        optimizer.zero_grad(set_to_none=True)
+        predictions = model(x_batch)
+        loss = loss_fn(predictions, y_batch)
+        loss.backward()
+        optimizer.step()
+        batch_size = x_batch.shape[0]
+        total_loss += float(loss.detach().cpu()) * batch_size
+        total_rows += batch_size
+    return total_loss / max(1, total_rows)
+
+
+@torch.no_grad()
+def _evaluate(
+    model: FaceRigMLP,
+    loader: DataLoader,
+    loss_fn: nn.Module,
+    device: torch.device,
+) -> float:
+    model.eval()
+    total_loss = 0.0
+    total_rows = 0
+    for x_batch, y_batch in loader:
+        x_batch = x_batch.to(device)
+        y_batch = y_batch.to(device)
+        predictions = model(x_batch)
+        loss = loss_fn(predictions, y_batch)
+        batch_size = x_batch.shape[0]
+        total_loss += float(loss.detach().cpu()) * batch_size
+        total_rows += batch_size
+    return total_loss / max(1, total_rows)
+
+
+def _should_log(epoch: int, config: TrainingRunConfig) -> bool:
+    return epoch == 1 or epoch == config.epochs or epoch % max(1, config.log_interval) == 0
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train the face-rig MLP.")
+    parser.add_argument("--config", default="configs/train_config.yaml")
+    parser.add_argument("--data", default=None)
+    parser.add_argument("--checkpoint", default=None)
+    parser.add_argument("--metrics", default=None)
+    parser.add_argument("--epochs", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--device", default=None)
+    return parser.parse_args()
+
+
+def _load_yaml(path: str | Path) -> dict:
+    config_path = Path(path)
+    if not config_path.exists():
+        return {}
+    with config_path.open("r", encoding="utf-8") as file:
+        return yaml.safe_load(file) or {}
+
+
+def _serializable_config(config: TrainingRunConfig) -> dict:
+    values = asdict(config)
+    for key, value in list(values.items()):
+        if isinstance(value, Path):
+            values[key] = str(value)
+    return values
+
+
+if __name__ == "__main__":
+    main()
