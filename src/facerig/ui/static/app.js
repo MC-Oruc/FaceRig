@@ -135,6 +135,32 @@ function numberOr(value, fallback = 0) {
   return Number.isFinite(numeric) ? numeric : fallback;
 }
 
+function telemetryCell(label, value, extraClass = "") {
+  return `
+    <div class="telemetry-cell ${extraClass}">
+      <span class="label" title="${label}">${label}</span>
+      <span class="value font-mono" title="${value}">${value}</span>
+    </div>
+  `;
+}
+
+function fmtMs(value, digits = 2) {
+  return `${numberOr(value).toFixed(digits)} ms`;
+}
+
+function fmtPct(value, digits = 1) {
+  return `${numberOr(value).toFixed(digits)}%`;
+}
+
+function fmtMb(value, digits = 1) {
+  return `${numberOr(value).toFixed(digits)} MB`;
+}
+
+function fmtWeight(value) {
+  const mb = numberOr(value);
+  return mb < 1 ? `${(mb * 1024).toFixed(1)} KB` : `${mb.toFixed(2)} MB`;
+}
+
 function setJson(id, value, compact = false) {
   $(id).textContent = JSON.stringify(value, null, compact ? 0 : 2);
 }
@@ -499,36 +525,15 @@ async function inferStep() {
     // Construct rich telemetry grid cells
     let cells = [];
 
-    cells.push(`
-      <div class="telemetry-cell">
-        <span class="label">Frame</span>
-        <span class="value font-mono">${state.frame}</span>
-      </div>
-    `);
-    cells.push(`
-      <div class="telemetry-cell">
-        <span class="label">Model Latency</span>
-        <span class="value font-mono">${modelLatencySmooth.toFixed(2)} ms</span>
-      </div>
-    `);
-    cells.push(`
-      <div class="telemetry-cell">
-        <span class="label">Stream RTT</span>
-        <span class="value font-mono">${rttSmooth.toFixed(1)} ms</span>
-      </div>
-    `);
-    cells.push(`
-      <div class="telemetry-cell">
-        <span class="label">FPS</span>
-        <span class="value font-mono">${fpsSmooth.toFixed(0)}</span>
-      </div>
-    `);
+    cells.push(telemetryCell("Frame", state.frame));
+    cells.push(telemetryCell("Model", fmtMs(modelLatencySmooth)));
+    cells.push(telemetryCell("Stream", fmtMs(rttSmooth, 1)));
+    cells.push(telemetryCell("FPS", fpsSmooth.toFixed(0)));
 
     if (result.telemetry) {
       const tel = result.telemetry;
       const apiProcess = tel.api_process || {};
       const modelProcess = tel.model_process || {};
-      const devColor = tel.device === "cuda" ? "var(--accent-amber)" : "var(--text-muted)";
 
       const sysCpuSmooth = smooth("sysCpu", tel.system_cpu_pct);
       const apiCpuSmooth = smooth("apiCpu", apiProcess.cpu_pct);
@@ -537,86 +542,25 @@ async function inferStep() {
       const modelRamSmooth = smooth("modelRam", modelProcess.ram_mb);
       const modelMemSmooth = smooth("modelMem", modelProcess.model_weights_mb ?? modelProcess.model_mem_mb);
 
-      let modelMemStr = "";
-      if (modelMemSmooth < 1.0) {
-        modelMemStr = (modelMemSmooth * 1024).toFixed(1) + " KB";
-      } else {
-        modelMemStr = modelMemSmooth.toFixed(2) + " MB";
-      }
-
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">Device</span>
-          <span class="value font-mono" style="color: ${devColor}">${(tel.device || "cpu").toUpperCase()}</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">Infer</span>
-          <span class="value font-mono">${smooth("inferMs", tel.infer_ms).toFixed(2)} ms</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">System CPU</span>
-          <span class="value font-mono">${sysCpuSmooth.toFixed(1)}%</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">API CPU</span>
-          <span class="value font-mono">${apiCpuSmooth.toFixed(1)}%</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">Model CPU</span>
-          <span class="value font-mono">${modelCpuSmooth.toFixed(1)}%</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">API RAM</span>
-          <span class="value font-mono">${apiRamSmooth.toFixed(1)} MB</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">Worker RAM</span>
-          <span class="value font-mono">${modelRamSmooth.toFixed(1)} MB</span>
-        </div>
-      `);
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">Weights</span>
-          <span class="value font-mono">${modelMemStr}</span>
-        </div>
-      `);
+      const deviceValue = (tel.device || "cpu").toUpperCase();
+      cells.push(telemetryCell("Device", deviceValue, tel.device === "cuda" ? "hot" : ""));
+      cells.push(telemetryCell("Infer", fmtMs(smooth("inferMs", tel.infer_ms))));
+      cells.push(telemetryCell("Sys CPU", fmtPct(sysCpuSmooth)));
+      cells.push(telemetryCell("API CPU", fmtPct(apiCpuSmooth)));
+      cells.push(telemetryCell("Mdl CPU", fmtPct(modelCpuSmooth)));
+      cells.push(telemetryCell("API RAM", fmtMb(apiRamSmooth)));
+      cells.push(telemetryCell("Worker", fmtMb(modelRamSmooth)));
+      cells.push(telemetryCell("Weights", fmtWeight(modelMemSmooth)));
 
       if (tel.gpu) {
         let modelVramSmooth = smooth("modelVram", tel.gpu.model_allocated_mb);
         let gpuVramSmooth = smooth("gpuVram", tel.gpu.system_pct);
 
-        cells.push(`
-          <div class="telemetry-cell" style="border-color: rgba(6, 182, 212, 0.25)">
-            <span class="label" style="color: var(--accent-cyan)">Model VRAM</span>
-            <span class="value font-mono" style="color: var(--accent-cyan)">${modelVramSmooth.toFixed(2)} MB</span>
-          </div>
-        `);
-        cells.push(`
-          <div class="telemetry-cell" style="border-color: rgba(6, 182, 212, 0.25)">
-            <span class="label" style="color: var(--accent-cyan)">GPU VRAM</span>
-            <span class="value font-mono" style="color: var(--accent-cyan)">${gpuVramSmooth.toFixed(1)}%</span>
-          </div>
-        `);
+        cells.push(telemetryCell("Mdl VRAM", fmtMb(modelVramSmooth, 2), "gpu"));
+        cells.push(telemetryCell("GPU VRAM", fmtPct(gpuVramSmooth), "gpu"));
       }
     } else {
-      cells.push(`
-        <div class="telemetry-cell">
-          <span class="label">Device</span>
-          <span class="value font-mono">CPU</span>
-        </div>
-      `);
+      cells.push(telemetryCell("Device", "CPU"));
     }
 
     const telemetryHtml = `
