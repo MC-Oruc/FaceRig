@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
+from facerig.training.evaluate import diagnosis_to_dict, evaluate_training
 from facerig.ui.inference import (
     blendshape_rows,
     build_input_vector,
@@ -110,6 +111,31 @@ class TrainingJobState:
                 (loop, item) for loop, item in self.subscribers if item is not queue
             ]
 
+    def _epoch_history(self) -> list[dict]:
+        return [
+            {k: v for k, v in evt.items() if k != "event"}
+            for evt in self.events
+            if evt.get("event") == "epoch"
+        ]
+
+    def _diagnosis_snapshot(self) -> dict | None:
+        history = self._epoch_history()
+        if len(history) < 2:
+            return None
+        config_dict: dict[str, Any] = {}
+        if self.config is not None:
+            for field_name in (
+                "target_val_loss",
+                "target_train_loss",
+                "divergence_loss",
+                "overfit_gap_ratio",
+                "early_stopping_patience",
+            ):
+                val = getattr(self.config, field_name, None)
+                if val is not None:
+                    config_dict[field_name] = val
+        return diagnosis_to_dict(evaluate_training(history, config_dict))
+
     def _snapshot_unlocked(self) -> dict:
         return {
             "version": self.version,
@@ -120,6 +146,7 @@ class TrainingJobState:
             "metrics": self.metrics,
             "error": self.error,
             "config": _training_config_payload(self.config),
+            "diagnosis": self._diagnosis_snapshot(),
         }
 
 
@@ -317,6 +344,51 @@ def metrics() -> dict:
     data["exists"] = True
     data["path"] = str(paths["metrics"])
     return data
+
+
+@app.get("/api/diagnosis")
+def diagnosis() -> dict:
+    with training_job.lock:
+        history = training_job._epoch_history()
+
+    if len(history) >= 2:
+        config_dict: dict[str, Any] = {}
+        with training_job.lock:
+            if training_job.config is not None:
+                for field_name in (
+                    "target_val_loss",
+                    "target_train_loss",
+                    "divergence_loss",
+                    "overfit_gap_ratio",
+                    "early_stopping_patience",
+                ):
+                    val = getattr(training_job.config, field_name, None)
+                    if val is not None:
+                        config_dict[field_name] = val
+        result = evaluate_training(history, config_dict)
+        return diagnosis_to_dict(result)
+
+    paths = _paths_from_config(_load_config())
+    if not paths["metrics"].exists():
+        return {"overall_status": "no_data", "summary": "No training data available for diagnosis.", "diagnoses": [], "metrics": {}}
+
+    saved = _read_json(paths["metrics"])
+    saved_history = saved.get("history", [])
+    if len(saved_history) < 2:
+        return {"overall_status": "insufficient_data", "summary": "Insufficient epoch data in saved metrics.", "diagnoses": [], "metrics": {"epoch_count": len(saved_history)}}
+
+    training_config = _load_config().get("training", {})
+    config_dict = {
+        "target_val_loss": float(training_config.get("target_val_loss", 0.0004)),
+        "target_train_loss": float(training_config.get("target_train_loss", 0.00025)),
+        "divergence_loss": float(training_config.get("divergence_loss", 0.25)),
+        "overfit_gap_ratio": float(training_config.get("overfit_gap_ratio", 4.0)),
+        "early_stopping_patience": int(training_config.get("early_stopping_patience", 12)),
+    }
+    result = evaluate_training(saved_history, config_dict)
+    payload = diagnosis_to_dict(result)
+    payload["source"] = "saved_metrics"
+    return payload
 
 
 @app.post("/api/train/start")

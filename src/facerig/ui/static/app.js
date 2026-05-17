@@ -34,6 +34,19 @@ async function api(path, options = {}) {
   return response.json();
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeClassToken(value, allowed, fallback) {
+  return allowed.includes(value) ? value : fallback;
+}
+
 function websocketUrl(path) {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
   return `${scheme}://${window.location.host}${path}`;
@@ -809,6 +822,71 @@ function renderTraining(data) {
   updateTrainingActionButton(data);
   drawLoss(epochs);
   renderTrainingLogs(compactTrainingState(data));
+  renderDiagnosis(data.diagnosis);
+}
+
+function diagSeverityIcon(severity) {
+  const safeSeverity = safeClassToken(severity, ["critical", "warning", "info"], "info");
+  const map = { critical: "!", warning: "\u26A0", info: "i" };
+  return `<span class="diag-sev-icon ${safeSeverity}">${map[safeSeverity]}</span>`;
+}
+
+function renderDiagnosis(diag) {
+  const container = $("diagnosisContent");
+  if (!container) return;
+
+  if (!diag || !diag.diagnoses || diag.diagnoses.length === 0) {
+    container.innerHTML = `<div class="muted">Waiting for training data...</div>`;
+    return;
+  }
+
+  const status = safeClassToken(
+    diag.overall_status || "no_data",
+    ["healthy", "warning", "critical", "no_data", "insufficient_data"],
+    "no_data",
+  );
+  const badgeLabel = { healthy: "HEALTHY", warning: "WARNING", critical: "CRITICAL", no_data: "NO DATA", insufficient_data: "INSUFFICIENT DATA" };
+  const badgeClass = ["healthy", "warning", "critical"].includes(status) ? status : "no-data";
+
+  const itemsHtml = diag.diagnoses.map((d) => {
+    const severity = safeClassToken(d.severity, ["critical", "warning", "info"], "info");
+    const confidence = Number.isFinite(Number(d.confidence)) ? Number(d.confidence) : 0;
+    return `
+    <div class="diagnosis-item severity-${severity}">
+      ${diagSeverityIcon(d.severity)}
+      <div class="diag-body">
+        <div class="diag-label">${escapeHtml(String(d.label || "").replace(/_/g, " "))}</div>
+        <div class="diag-message">${escapeHtml(d.message || "")}</div>
+        <div class="diag-conf">confidence: ${(confidence * 100).toFixed(0)}%</div>
+      </div>
+    </div>
+  `;
+  }).join("");
+
+  let metricsHtml = "";
+  if (diag.metrics && Object.keys(diag.metrics).length > 0) {
+    const m = diag.metrics;
+    const cells = [];
+    if (m.loss_gap_ratio != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Gap Ratio</span><span class="dm-value">${Number(m.loss_gap_ratio).toFixed(2)}x</span></div>`);
+    if (m.loss_gap != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Loss Gap</span><span class="dm-value">${Number(m.loss_gap).toFixed(6)}</span></div>`);
+    if (m.train_loss_trend) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Train Trend</span><span class="dm-value">${escapeHtml(m.train_loss_trend)}</span></div>`);
+    if (m.val_loss_trend) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Val Trend</span><span class="dm-value">${escapeHtml(m.val_loss_trend)}</span></div>`);
+    if (m.best_val_loss != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Best Val</span><span class="dm-value">${Number(m.best_val_loss).toExponential(3)}</span></div>`);
+    if (m.epoch_count != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Epochs</span><span class="dm-value">${m.epoch_count}</span></div>`);
+
+    if (cells.length > 0) {
+      metricsHtml = `<div class="diagnosis-metrics-grid">${cells.join("")}</div>`;
+    }
+  }
+
+  container.innerHTML = `
+    <div class="diagnosis-status-bar">
+      <span class="diagnosis-badge ${badgeClass}"><span class="diagnosis-dot"></span>${badgeLabel[status] || status.toUpperCase()}</span>
+    </div>
+    <div class="diagnosis-summary">${escapeHtml(diag.summary || "")}</div>
+    <div class="diagnosis-items">${itemsHtml}</div>
+    ${metricsHtml}
+  `;
 }
 
 async function exportOnnx() {
@@ -817,7 +895,9 @@ async function exportOnnx() {
 
 async function loadMetrics() {
   const data = await api("/api/metrics");
+  const diagnosis = await api("/api/diagnosis");
   renderMetricsDetails(data);
+  renderDiagnosis(diagnosis);
   drawMetrics(data.history || []);
 }
 

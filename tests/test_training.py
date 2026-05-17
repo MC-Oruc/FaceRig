@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from facerig.models.mlp import FaceRigMLP
 from facerig.synthetic.dataset import SyntheticGenerationConfig, generate_dataset, save_dataset
 from facerig.training.data import load_npz_dataset
+from facerig.training.evaluate import evaluate_training
 from facerig.training.export_onnx import export_onnx
 from facerig.training.train import TrainingRunConfig, train_model
 
@@ -114,3 +115,17 @@ class TrainingTests(unittest.TestCase):
         self.assertTrue(any(event.get("event") == "epoch" for event in events))
         self.assertTrue(metrics["stopped"])
         self.assertLess(metrics["completed_epochs"], 5)
+
+    def test_training_diagnosis_skips_invalid_history_rows(self) -> None:
+        diagnosis = evaluate_training(
+            [
+                {"event": "started"},
+                {"train_loss": "bad", "val_loss": 0.2},
+                {"train_loss": 0.2, "val_loss": 0.21},
+                {"train_loss": 0.1, "val_loss": 0.11},
+            ]
+        )
+
+        self.assertEqual(diagnosis.metrics["epoch_count"], 2)
+        self.assertEqual(diagnosis.metrics["skipped_rows"], 2)
+        self.assertIn(diagnosis.overall_status, {"healthy", "warning", "critical"})

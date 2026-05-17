@@ -68,6 +68,15 @@ class UIApiTests(unittest.TestCase):
         self.assertEqual(data.status_code, 200)
         self.assertEqual(metrics.status_code, 200)
 
+    def test_diagnosis_endpoint(self) -> None:
+        response = self.client.get("/api/diagnosis")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIn("overall_status", payload)
+        self.assertIn("diagnoses", payload)
+        self.assertIn("metrics", payload)
+
     def test_device_endpoint_controls_global_device(self) -> None:
         response = self.client.post("/api/device", json={"device": "cpu"})
         self.assertEqual(response.status_code, 200)

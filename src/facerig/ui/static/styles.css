@@ -1106,6 +1106,195 @@ pre {
   color: var(--accent-red) !important;
 }
 
+/* ===== DIAGNOSIS PANEL ===== */
+.diagnosis-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.diagnosis-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.diagnosis-badge.healthy {
+  background: rgba(34, 197, 94, 0.1);
+  color: var(--accent-green);
+  border: 1px solid rgba(34, 197, 94, 0.2);
+}
+
+.diagnosis-badge.warning {
+  background: rgba(251, 191, 36, 0.1);
+  color: var(--accent-amber);
+  border: 1px solid rgba(251, 191, 36, 0.2);
+}
+
+.diagnosis-badge.critical {
+  background: rgba(248, 113, 113, 0.1);
+  color: var(--accent-red);
+  border: 1px solid rgba(248, 113, 113, 0.2);
+  animation: diagPulse 2s ease-in-out infinite;
+}
+
+@keyframes diagPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0); }
+  50% { box-shadow: 0 0 8px 2px rgba(248, 113, 113, 0.15); }
+}
+
+.diagnosis-badge.no-data {
+  background: rgba(100, 116, 139, 0.1);
+  color: var(--text-muted);
+  border: 1px solid rgba(100, 116, 139, 0.2);
+}
+
+.diagnosis-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.diagnosis-badge.healthy .diagnosis-dot { background: var(--accent-green); }
+.diagnosis-badge.warning .diagnosis-dot { background: var(--accent-amber); }
+.diagnosis-badge.critical .diagnosis-dot { background: var(--accent-red); }
+.diagnosis-badge.no-data .diagnosis-dot { background: var(--text-muted); }
+
+.diagnosis-summary {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+
+.diagnosis-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diagnosis-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(7, 13, 26, 0.4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.diagnosis-item.severity-critical {
+  border-color: rgba(248, 113, 113, 0.25);
+  background: rgba(248, 113, 113, 0.04);
+}
+
+.diagnosis-item.severity-warning {
+  border-color: rgba(251, 191, 36, 0.2);
+  background: rgba(251, 191, 36, 0.03);
+}
+
+.diagnosis-item.severity-info {
+  border-color: rgba(34, 211, 238, 0.15);
+  background: rgba(34, 211, 238, 0.02);
+}
+
+.diag-sev-icon {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.6rem;
+  font-weight: 800;
+  margin-top: 1px;
+}
+
+.diag-sev-icon.critical {
+  background: rgba(248, 113, 113, 0.15);
+  color: var(--accent-red);
+}
+
+.diag-sev-icon.warning {
+  background: rgba(251, 191, 36, 0.15);
+  color: var(--accent-amber);
+}
+
+.diag-sev-icon.info {
+  background: rgba(34, 211, 238, 0.12);
+  color: var(--accent-cyan);
+}
+
+.diag-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.diag-label {
+  font-weight: 600;
+  color: var(--text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: 0.6875rem;
+}
+
+.diag-message {
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  margin-top: 2px;
+}
+
+.diag-conf {
+  font-size: 0.625rem;
+  color: var(--text-muted);
+  margin-top: 3px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.diagnosis-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.diagnosis-metric-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 7px;
+  background: rgba(7, 13, 26, 0.3);
+  border: 1px solid rgba(51, 65, 85, 0.15);
+  border-radius: var(--radius-sm);
+}
+
+.diagnosis-metric-cell .dm-label {
+  font-size: 0.58rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.diagnosis-metric-cell .dm-value {
+  font-size: 0.72rem;
+  color: var(--accent-cyan);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+}
+
 /* Error panel for training failures */
 .error-panel {
   margin-top: 10px;
