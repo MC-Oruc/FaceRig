@@ -917,6 +917,11 @@ async function startTraining() {
     early_stopping_min_delta: Number($("earlyMinDelta").value),
     divergence_loss: Number($("divergenceLoss").value),
     overfit_gap_ratio: Number($("overfitGapRatio").value),
+    stop_on_target_val_loss: $("stopOnTargetVal").checked,
+    stop_on_target_train_loss: $("stopOnTargetTrain").checked,
+    stop_on_divergence_loss: $("stopOnDivergence").checked,
+    stop_on_plateau: $("stopOnPlateau").checked,
+    stop_on_overfit_gap: $("stopOnOverfit").checked,
   };
   await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
 }

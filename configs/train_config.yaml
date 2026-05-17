@@ -51,6 +51,11 @@ training:
   target_train_loss: 0.0006
   divergence_loss: 0.25
   overfit_gap_ratio: 4.0
+  stop_on_target_val_loss: true
+  stop_on_target_train_loss: false
+  stop_on_divergence_loss: true
+  stop_on_plateau: true
+  stop_on_overfit_gap: true
   metrics_path: models/facerig_gru_training_metrics.json
   checkpoint_dir: models/training_checkpoints
   checkpoint_interval: 20

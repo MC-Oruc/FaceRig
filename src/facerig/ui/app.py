@@ -64,6 +64,11 @@ class TrainingRequest(BaseModel):
     target_train_loss: float | None = None
     divergence_loss: float | None = None
     overfit_gap_ratio: float | None = None
+    stop_on_target_val_loss: bool | None = None
+    stop_on_target_train_loss: bool | None = None
+    stop_on_divergence_loss: bool | None = None
+    stop_on_plateau: bool | None = None
+    stop_on_overfit_gap: bool | None = None
 
 
 class DeviceRequest(BaseModel):
@@ -531,6 +536,31 @@ def train_start(request: TrainingRequest) -> dict:
             request.overfit_gap_ratio
             if request.overfit_gap_ratio is not None
             else training_config.get("overfit_gap_ratio", 4.0)
+        ),
+        stop_on_target_val_loss=bool(
+            request.stop_on_target_val_loss
+            if request.stop_on_target_val_loss is not None
+            else training_config.get("stop_on_target_val_loss", True)
+        ),
+        stop_on_target_train_loss=bool(
+            request.stop_on_target_train_loss
+            if request.stop_on_target_train_loss is not None
+            else training_config.get("stop_on_target_train_loss", False)
+        ),
+        stop_on_divergence_loss=bool(
+            request.stop_on_divergence_loss
+            if request.stop_on_divergence_loss is not None
+            else training_config.get("stop_on_divergence_loss", True)
+        ),
+        stop_on_plateau=bool(
+            request.stop_on_plateau
+            if request.stop_on_plateau is not None
+            else training_config.get("stop_on_plateau", True)
+        ),
+        stop_on_overfit_gap=bool(
+            request.stop_on_overfit_gap
+            if request.stop_on_overfit_gap is not None
+            else training_config.get("stop_on_overfit_gap", True)
         ),
     )
     _start_training_job(run_config, actual_device)

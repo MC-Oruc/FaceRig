@@ -32,6 +32,16 @@ LOSS_METRIC_NAMES = (
     "range_loss",
 )
 
+SIGNATURE_TRAINING_KEYS = {
+    "batch_size",
+    "learning_rate",
+    "weight_decay",
+    "validation_split",
+    "seed",
+    "final_teacher_forcing_ratio",
+    "warmup_loss_steps",
+}
+
 
 @dataclass(frozen=True)
 class TrainingRunConfig:
@@ -67,6 +77,11 @@ class TrainingRunConfig:
     target_train_loss: float = 0.0006
     divergence_loss: float = 0.25
     overfit_gap_ratio: float = 4.0
+    stop_on_target_val_loss: bool = True
+    stop_on_target_train_loss: bool = False
+    stop_on_divergence_loss: bool = True
+    stop_on_plateau: bool = True
+    stop_on_overfit_gap: bool = True
 
 
 def main() -> None:
@@ -129,6 +144,11 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         target_train_loss=float(training_config.get("target_train_loss", 0.0006)),
         divergence_loss=float(training_config.get("divergence_loss", 0.25)),
         overfit_gap_ratio=float(training_config.get("overfit_gap_ratio", 4.0)),
+        stop_on_target_val_loss=bool(training_config.get("stop_on_target_val_loss", True)),
+        stop_on_target_train_loss=bool(training_config.get("stop_on_target_train_loss", False)),
+        stop_on_divergence_loss=bool(training_config.get("stop_on_divergence_loss", True)),
+        stop_on_plateau=bool(training_config.get("stop_on_plateau", True)),
+        stop_on_overfit_gap=bool(training_config.get("stop_on_overfit_gap", True)),
     )
 
 
@@ -690,6 +710,8 @@ def _run_metadata(config: TrainingRunConfig, dataset_metadata: dict) -> dict:
             "seed": config.seed,
             "final_teacher_forcing_ratio": config.final_teacher_forcing_ratio,
             "warmup_loss_steps": config.warmup_loss_steps,
+        },
+        "stop_rules": {
             "target_val_loss": config.target_val_loss,
             "target_train_loss": config.target_train_loss,
             "divergence_loss": config.divergence_loss,
@@ -697,13 +719,31 @@ def _run_metadata(config: TrainingRunConfig, dataset_metadata: dict) -> dict:
             "early_stopping_patience": config.early_stopping_patience,
             "early_stopping_min_delta": config.early_stopping_min_delta,
             "early_stopping_min_epochs": config.early_stopping_min_epochs,
+            "stop_on_target_val_loss": config.stop_on_target_val_loss,
+            "stop_on_target_train_loss": config.stop_on_target_train_loss,
+            "stop_on_divergence_loss": config.stop_on_divergence_loss,
+            "stop_on_plateau": config.stop_on_plateau,
+            "stop_on_overfit_gap": config.stop_on_overfit_gap,
         },
     }
 
 
 def _run_signature(metadata: dict) -> str:
-    payload = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
+    payload = json.dumps(_signature_metadata(metadata), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _signature_metadata(metadata: dict) -> dict:
+    training = dict(metadata.get("training", {}))
+    return {
+        "dataset": metadata.get("dataset", {}),
+        "model": metadata.get("model", {}),
+        "training": {
+            key: training[key]
+            for key in sorted(SIGNATURE_TRAINING_KEYS)
+            if key in training
+        },
+    }
 
 
 def _new_run_id(signature: str) -> str:
@@ -768,6 +808,7 @@ def _save_training_checkpoint(
             "dataset": run_metadata["dataset"],
             "model": run_metadata["model"],
             "training": run_metadata["training"],
+            "stop_rules": run_metadata.get("stop_rules", {}),
         },
     )
     return str(checkpoint_path)
@@ -785,7 +826,8 @@ def _load_resume_checkpoint(
     if checkpoint.get("checkpoint_kind") != "training_resume":
         raise ValueError("Selected checkpoint is not a resumable training checkpoint")
     actual_signature = str(checkpoint.get("run_signature", ""))
-    if actual_signature != expected_signature:
+    metadata_signature = _run_signature(checkpoint.get("run_metadata", {}))
+    if actual_signature != expected_signature and metadata_signature != expected_signature:
         raise ValueError(
             "Resume checkpoint does not match current dataset/model/training settings. "
             f"checkpoint={actual_signature[:10]} current={expected_signature[:10]}"
@@ -922,15 +964,19 @@ def _automatic_stop_reason(
 ) -> str | None:
     if epoch < config.early_stopping_min_epochs:
         return None
-    if val_loss <= config.target_val_loss:
+    if config.stop_on_target_val_loss and val_loss <= config.target_val_loss:
         return "target_val_loss"
-    if train_loss <= config.target_train_loss and val_loss <= config.target_val_loss * 1.5:
+    if (
+        config.stop_on_target_train_loss
+        and train_loss <= config.target_train_loss
+        and val_loss <= config.target_val_loss * 1.5
+    ):
         return "target_train_loss"
-    if val_loss >= config.divergence_loss:
+    if config.stop_on_divergence_loss and val_loss >= config.divergence_loss:
         return "divergence_loss"
-    if stale_epochs >= config.early_stopping_patience:
+    if config.stop_on_plateau and stale_epochs >= config.early_stopping_patience:
         return "plateau"
-    if stale_epochs >= max(3, config.early_stopping_patience // 2):
+    if config.stop_on_overfit_gap and stale_epochs >= max(3, config.early_stopping_patience // 2):
         safe_train_loss = max(train_loss, 1e-12)
         if val_loss / safe_train_loss >= config.overfit_gap_ratio:
             return "overfit_gap"

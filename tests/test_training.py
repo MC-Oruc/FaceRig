@@ -20,7 +20,13 @@ from facerig.synthetic.dataset import SyntheticGenerationConfig, generate_datase
 from facerig.training.data import load_npz_dataset, load_sequence_npz_dataset
 from facerig.training.evaluate import evaluate_training
 from facerig.training.export_onnx import export_onnx
-from facerig.training.train import TrainingRunConfig, list_training_checkpoints, train_model
+from facerig.training.train import (
+    TrainingRunConfig,
+    _automatic_stop_reason,
+    _run_signature,
+    list_training_checkpoints,
+    train_model,
+)
 
 
 class TrainingTests(unittest.TestCase):
@@ -223,6 +229,128 @@ class TrainingTests(unittest.TestCase):
         labels = {item.label for item in diagnosis.diagnoses}
         self.assertEqual(diagnosis.overall_status, "warning")
         self.assertIn("aborted_run", labels)
+
+    def test_training_diagnosis_warns_for_premature_train_target_stop(self) -> None:
+        history = [
+            {"train_loss": 0.00012, "val_loss": 0.0040},
+            {"train_loss": 0.00013, "val_loss": 0.0034},
+            {
+                "train_loss": 0.00013,
+                "val_loss": 0.0030,
+                "early_stopped": True,
+                "stop_reason": "target_train_loss",
+            },
+        ]
+
+        diagnosis = evaluate_training(
+            history,
+            {
+                "epochs": 400,
+                "completed_epochs": 212,
+                "early_stopped": True,
+                "stop_reason": "target_train_loss",
+                "target_train_loss": 0.0006,
+                "target_val_loss": 0.002,
+                "overfit_gap_ratio": 4.0,
+            },
+        )
+
+        labels = {item.label for item in diagnosis.diagnoses}
+        self.assertEqual(diagnosis.overall_status, "warning")
+        self.assertIn("premature_train_target_stop", labels)
+        self.assertIn("generalization_gap", labels)
+
+    def test_training_diagnosis_ignores_old_stop_reason_after_resume(self) -> None:
+        diagnosis = evaluate_training(
+            [
+                {
+                    "train_loss": 0.00013,
+                    "val_loss": 0.0030,
+                    "early_stopped": True,
+                    "stop_reason": "target_train_loss",
+                },
+                {"train_loss": 0.00020, "val_loss": 0.0025, "stop_reason": None},
+                {"train_loss": 0.00030, "val_loss": 0.0022, "stop_reason": None},
+            ],
+            {
+                "epochs": 400,
+                "completed_epochs": 400,
+                "early_stopped": False,
+                "stop_reason": None,
+                "target_train_loss": 0.0006,
+                "target_val_loss": 0.002,
+                "overfit_gap_ratio": 4.0,
+            },
+        )
+
+        labels = {item.label for item in diagnosis.diagnoses}
+        self.assertNotIn("premature_train_target_stop", labels)
+
+    def test_auto_stop_does_not_stop_on_train_loss_when_disabled(self) -> None:
+        reason = _automatic_stop_reason(
+            epoch=100,
+            train_loss=0.0001,
+            val_loss=0.0029,
+            stale_epochs=0,
+            config=TrainingRunConfig(
+                target_train_loss=0.0006,
+                target_val_loss=0.002,
+                early_stopping_min_epochs=40,
+            ),
+        )
+
+        self.assertIsNone(reason)
+
+    def test_auto_stop_can_stop_on_train_loss_when_enabled(self) -> None:
+        reason = _automatic_stop_reason(
+            epoch=100,
+            train_loss=0.0001,
+            val_loss=0.0029,
+            stale_epochs=0,
+            config=TrainingRunConfig(
+                target_train_loss=0.0006,
+                target_val_loss=0.002,
+                early_stopping_min_epochs=40,
+                stop_on_target_train_loss=True,
+            ),
+        )
+
+        self.assertEqual(reason, "target_train_loss")
+
+    def test_run_signature_ignores_stop_rules(self) -> None:
+        base = {
+            "dataset": {"path": "data.npz", "size_bytes": 10, "mtime_ns": 1},
+            "model": {"hidden_size": 64},
+            "training": {
+                "batch_size": 256,
+                "learning_rate": 0.0005,
+                "weight_decay": 0.0001,
+                "validation_split": 0.1,
+                "seed": 42,
+                "final_teacher_forcing_ratio": 0.4,
+                "warmup_loss_steps": 4,
+                "target_val_loss": 0.002,
+                "target_train_loss": 0.0006,
+            },
+            "stop_rules": {
+                "stop_on_target_train_loss": False,
+                "target_val_loss": 0.002,
+            },
+        }
+        changed = {
+            **base,
+            "training": {
+                **base["training"],
+                "target_val_loss": 0.001,
+                "target_train_loss": 0.0002,
+            },
+            "stop_rules": {
+                "stop_on_target_train_loss": True,
+                "target_val_loss": 0.001,
+            },
+        }
+
+        self.assertEqual(_run_signature(base), _run_signature(changed))
 
     def test_training_checkpoint_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

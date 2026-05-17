@@ -59,8 +59,8 @@ def evaluate_training(
         )
 
     config = config or {}
-    target_val_loss = float(config.get("target_val_loss", 0.0004))
-    target_train_loss = float(config.get("target_train_loss", 0.00025))
+    target_val_loss = float(config.get("target_val_loss", 0.002))
+    target_train_loss = float(config.get("target_train_loss", 0.0006))
     divergence_loss = float(config.get("divergence_loss", 0.25))
     overfit_gap_ratio = float(config.get("overfit_gap_ratio", 4.0))
     patience = int(config.get("early_stopping_patience", 12))
@@ -95,6 +95,8 @@ def evaluate_training(
             total_epochs,
             completed_epochs,
             run_status,
+            early_stopped,
+            stop_reason,
         )
     )
     diagnoses.extend(
@@ -195,6 +197,9 @@ def _optional_bool(value: Any) -> bool | None:
 
 
 def _stop_reason(history: list[dict[str, Any]], config: dict[str, Any]) -> str | None:
+    if "stop_reason" in config:
+        reason = config.get("stop_reason")
+        return str(reason) if reason else None
     reason = config.get("stop_reason")
     if reason:
         return str(reason)
@@ -314,6 +319,8 @@ def _check_target_progress(
     total_epochs: int | None,
     completed_epochs: int,
     run_status: str,
+    early_stopped: bool | None,
+    stop_reason: str | None,
 ) -> list[Diagnosis]:
     n = len(train_losses)
     if n < MIN_EPOCHS:
@@ -331,18 +338,39 @@ def _check_target_progress(
         and total_epochs is not None
         and completed_epochs >= total_epochs
     )
+    run_finished = not _run_is_active(run_status) and (run_complete or early_stopped is True)
 
     if best_val <= target_val:
         return []
 
     results: list[Diagnosis] = []
-    if run_complete and best_val_ratio > 1.5:
+    if stop_reason == "target_train_loss":
+        results.append(
+            Diagnosis(
+                severity=Severity.WARNING,
+                label="premature_train_target_stop",
+                message=(
+                    f"Training stopped on train loss, but validation missed target "
+                    f"({best_val:.6f} > {target_val:.6f}, {best_val_ratio:.1f}x). "
+                    "Continue from a saved checkpoint and stop on validation/plateau instead."
+                ),
+                confidence=0.95,
+                metrics={
+                    "best_val": round(best_val, 6),
+                    "target_val": target_val,
+                    "best_val_to_target": round(best_val_ratio, 3),
+                    "train_to_target": round(train_ratio, 3),
+                    "stop_reason": stop_reason,
+                },
+            )
+        )
+    elif run_finished and best_val_ratio > 1.2:
         results.append(
             Diagnosis(
                 severity=Severity.WARNING,
                 label="target_not_reached",
                 message=(
-                    f"Training completed, but validation did not reach target "
+                    f"Training ended, but validation did not reach target "
                     f"({best_val:.6f} > {target_val:.6f}, {best_val_ratio:.1f}x)."
                 ),
                 confidence=0.9,
@@ -372,7 +400,7 @@ def _check_target_progress(
                 },
             )
         )
-    elif run_complete and best_val_ratio > 1.0:
+    elif run_finished and best_val_ratio > 1.0:
         results.append(
             Diagnosis(
                 severity=Severity.INFO,
@@ -405,7 +433,9 @@ def _check_generalization_gap(
 
     current_gap = _gap_ratio(train_losses, val_losses)
     current_val = float(val_losses[-1])
-    if current_val <= target_val * 1.5 or current_gap < overfit_gap_ratio:
+    if current_gap < overfit_gap_ratio:
+        return []
+    if current_val <= target_val and current_gap < overfit_gap_ratio * 3:
         return []
 
     severe_gap = current_gap >= overfit_gap_ratio * 10
