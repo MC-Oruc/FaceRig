@@ -1,0 +1,216 @@
+"""Dedicated model inference process."""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+import itertools
+import multiprocessing as mp
+import os
+import queue
+from pathlib import Path
+import sys
+import threading
+import time
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[3]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+import numpy as np
+
+from facerig.ui.inference import load_checkpoint_model, run_inference
+
+
+def _collect_model_metrics(model) -> dict:
+    device_type = "cpu"
+    weights_mb = 0.0
+    gpu_metrics = None
+
+    try:
+        import torch
+
+        wb = sum(p.numel() * p.element_size() for p in model.parameters())
+        wb += sum(b.numel() * b.element_size() for b in model.buffers())
+        weights_mb = wb / (1024 * 1024)
+
+        is_cuda = next(model.parameters()).is_cuda
+        if is_cuda:
+            device_type = "cuda"
+            allocated = torch.cuda.memory_allocated() / (1024 * 1024)
+            reserved = torch.cuda.memory_reserved() / (1024 * 1024)
+            free, total = torch.cuda.mem_get_info()
+            used = (total - free) / (1024 * 1024)
+            total_mb = total / (1024 * 1024)
+            gpu_metrics = {
+                "model_allocated_mb": round(allocated, 2),
+                "model_reserved_mb": round(reserved, 2),
+                "system_used_mb": round(used, 1),
+                "system_total_mb": round(total_mb, 1),
+                "system_pct": round((used / total_mb) * 100, 1),
+            }
+    except Exception:
+        pass
+
+    return {
+        "device": device_type,
+        "model_weights_mb": round(weights_mb, 5),
+        "gpu": gpu_metrics,
+    }
+
+
+def _device_status() -> dict:
+    try:
+        import torch
+
+        cuda_available = bool(torch.cuda.is_available())
+    except Exception:
+        cuda_available = False
+    return {
+        "auto": "cuda" if cuda_available else "cpu",
+        "cuda_available": cuda_available,
+    }
+
+
+def _worker_loop(req_q: mp.Queue, res_q: mp.Queue, parent_pid: int) -> None:
+    next_parent_check = 0.0
+    while True:
+        now = time.perf_counter()
+        if now >= next_parent_check:
+            next_parent_check = now + 2.0
+            if not _process_is_alive(parent_pid):
+                break
+
+        try:
+            req = req_q.get(timeout=0.5)
+        except queue.Empty:
+            continue
+
+        if req is None:
+            break
+
+        request_id = req.get("request_id")
+        try:
+            if req["type"] == "device_status":
+                res_q.put({"ok": True, "request_id": request_id, **_device_status()})
+            elif req["type"] == "infer":
+                start = time.perf_counter()
+
+                load_result = load_checkpoint_model(req["checkpoint_path"])
+                if not load_result.ok or load_result.model is None:
+                    res_q.put({"ok": False, "request_id": request_id, "error": load_result.message})
+                    continue
+
+                input_vec = np.asarray(req["input_vector"], dtype=np.float32)
+                output = run_inference(load_result.model, input_vec)
+                elapsed = (time.perf_counter() - start) * 1000.0
+
+                metrics = _collect_model_metrics(load_result.model)
+                res_q.put(
+                    {
+                        "ok": True,
+                        "request_id": request_id,
+                        "output": output.tolist(),
+                        "message": load_result.message,
+                        "infer_ms": round(elapsed, 3),
+                        "device": metrics["device"],
+                        "model_weights_mb": metrics["model_weights_mb"],
+                        "gpu": metrics["gpu"],
+                    }
+                )
+        except Exception as exc:
+            res_q.put({"ok": False, "request_id": request_id, "error": str(exc)})
+
+
+def _process_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return True
+    if os.name == "nt":
+        return _windows_process_is_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _windows_process_is_alive(pid: int) -> bool:
+    synchronize = 0x00100000
+    wait_timeout = 0x00000102
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.OpenProcess(synchronize, False, pid)
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == wait_timeout
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class ModelWorker:
+    def __init__(self) -> None:
+        self._req_q: mp.Queue = mp.Queue()
+        self._res_q: mp.Queue = mp.Queue()
+        self._process: mp.Process | None = None
+        self._request_ids = itertools.count(1)
+        self._lock = threading.Lock()
+
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process and self._process.is_alive() else None
+
+    def start(self) -> None:
+        if self._process and self._process.is_alive():
+            return
+
+        self._process = mp.Process(
+            target=_worker_loop,
+            args=(self._req_q, self._res_q, os.getpid()),
+            daemon=True,
+            name="model-worker",
+        )
+        self._process.start()
+
+    def stop(self) -> None:
+        if self._process and self._process.is_alive():
+            self._req_q.put(None)
+            self._process.join(timeout=5.0)
+            if self._process.is_alive():
+                self._process.kill()
+                self._process.join(timeout=1.0)
+
+    def infer(self, checkpoint_path: str, input_vector: Any) -> dict:
+        return self._request(
+            {
+                "type": "infer",
+                "checkpoint_path": checkpoint_path,
+                "input_vector": np.asarray(input_vector, dtype=np.float32).tolist(),
+            }
+        )
+
+    def device_status(self) -> dict:
+        return self._request({"type": "device_status"}, timeout_s=10.0)
+
+    def _request(self, payload: dict, timeout_s: float = 30.0) -> dict:
+        with self._lock:
+            if not self._process or not self._process.is_alive():
+                self.start()
+
+            request_id = next(self._request_ids)
+            self._req_q.put({"request_id": request_id, **payload})
+            try:
+                while True:
+                    result = self._res_q.get(timeout=timeout_s)
+                    if result.get("request_id") == request_id:
+                        result.pop("request_id", None)
+                        return result
+            except queue.Empty:
+                return {"ok": False, "error": "Model worker timeout"}

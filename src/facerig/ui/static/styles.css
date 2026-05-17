@@ -580,7 +580,7 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 
 .telemetry-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 8px 16px;
   background: rgba(15, 23, 42, 0.4);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -588,18 +588,6 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
   padding: 10px 14px;
   width: 100%;
   box-sizing: border-box;
-}
-
-@media (max-width: 1024px) {
-  .telemetry-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .telemetry-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 
 .telemetry-cell {

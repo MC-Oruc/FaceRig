@@ -4,18 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
-import torch
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
-from facerig.models.mlp import FaceRigMLP
 from facerig.synthetic.constraints import apply_constraints
+
+if TYPE_CHECKING:
+    from facerig.models.mlp import FaceRigMLP
 
 
 @dataclass(frozen=True)
 class ModelLoadResult:
-    model: FaceRigMLP | None
+    model: "FaceRigMLP | None"
     checkpoint: dict | None
     message: str
 
@@ -60,7 +62,7 @@ def build_input_vector(
     return np.concatenate([emotion, previous, time_values, style]).astype(np.float32)
 
 
-_MODEL_CACHE: dict[str, tuple[float, FaceRigMLP, dict]] = {}
+_MODEL_CACHE: dict[str, tuple[float, Any, dict]] = {}
 
 
 def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
@@ -71,6 +73,10 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
         return ModelLoadResult(None, None, f"Model file not found: {checkpoint_path}")
 
     try:
+        import torch
+
+        from facerig.models.mlp import FaceRigMLP
+
         mtime = checkpoint_path.stat().st_mtime
         key = str(checkpoint_path)
 
@@ -89,6 +95,20 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
             output_size=int(model_config.get("output_size", 24)),
         )
         model.load_state_dict(checkpoint["model_state_dict"])
+
+        # Determine target device
+        device_str = "auto"
+        if "training_config" in checkpoint and checkpoint["training_config"]:
+            device_str = checkpoint["training_config"].get("device", "auto")
+
+        try:
+            from facerig.training.train import resolve_device
+
+            device = resolve_device(device_str)
+        except Exception:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+        model = model.to(device)
         model.eval()
 
         # Update cache
@@ -99,13 +119,16 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
     return ModelLoadResult(model, checkpoint, f"Loaded model: {checkpoint_path.name}")
 
 
-@torch.no_grad()
-def run_inference(model: FaceRigMLP, input_vector: np.ndarray) -> np.ndarray:
+def run_inference(model: "FaceRigMLP", input_vector: np.ndarray) -> np.ndarray:
     """Run one model step and apply output constraints."""
 
+    import torch
+
     vector = _validate_vector("input_vector", input_vector, 35)
-    tensor = torch.from_numpy(vector).unsqueeze(0)
-    output = model(tensor).squeeze(0).cpu().numpy().astype(np.float32)
+    device = next(model.parameters()).device
+    with torch.no_grad():
+        tensor = torch.from_numpy(vector).unsqueeze(0).to(device)
+        output = model(tensor).squeeze(0).cpu().numpy().astype(np.float32)
     return apply_constraints(output)
 
 

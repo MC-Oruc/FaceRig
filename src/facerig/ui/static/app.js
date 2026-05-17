@@ -15,6 +15,7 @@ const state = {
   metricsChart: null,
   chartScale: "logarithmic",
   telemetrySmooth: null,
+  pendingInfer: false,
 };
 
 async function api(path, options = {}) {
@@ -31,6 +32,11 @@ async function api(path, options = {}) {
 
 function $(id) {
   return document.getElementById(id);
+}
+
+function numberOr(value, fallback = 0) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
 }
 
 function setJson(id, value, compact = false) {
@@ -226,6 +232,7 @@ function setupButtons() {
     state.previous = Array(24).fill(0);
     state.frame = 0;
     state.timeSinceUpdate = 0;
+    state.telemetrySmooth = null;
     await inferStep();
   });
   $("playBtn").addEventListener("click", () => {
@@ -280,8 +287,12 @@ function schedulePlayStep() {
 }
 
 async function inferStep() {
-  if (state.inferring) return;
+  if (state.inferring) {
+    state.pendingInfer = true;
+    return;
+  }
   state.inferring = true;
+  state.pendingInfer = false;
   const start = performance.now();
   try {
     const result = await api("/api/infer", {
@@ -304,6 +315,7 @@ async function inferStep() {
     
     // EMA Smooth helper to prevent flickering
     const smooth = (key, newVal, alpha = 0.12) => {
+      newVal = numberOr(newVal, state.telemetrySmooth ? state.telemetrySmooth[key] : 0);
       if (!state.telemetrySmooth) {
         state.telemetrySmooth = {};
       }
@@ -349,62 +361,77 @@ async function inferStep() {
 
     if (result.telemetry) {
       const tel = result.telemetry;
+      const apiProcess = tel.api_process || {};
+      const modelProcess = tel.model_process || {};
       const devColor = tel.device === "cuda" ? "var(--accent-amber)" : "var(--text-muted)";
-      
-      const totalCpuSmooth = smooth("totalCpu", tel.cpu.total_pct);
-      const modelCpuSmooth = smooth("modelCpu", tel.cpu.model_pct);
-      const codeCpuSmooth = smooth("codeCpu", tel.cpu.code_pct);
-      const programRamSmooth = smooth("programRam", tel.memory.program_ram_mb);
-      const modelRamSmooth = smooth("modelRam", tel.memory.model_ram_mb);
-      
-      let modelRamStr = "";
-      if (modelRamSmooth < 1.0) {
-        modelRamStr = (modelRamSmooth * 1024).toFixed(1) + " KB";
+
+      const sysCpuSmooth = smooth("sysCpu", tel.system_cpu_pct);
+      const apiCpuSmooth = smooth("apiCpu", apiProcess.cpu_pct);
+      const apiRamSmooth = smooth("apiRam", apiProcess.ram_mb);
+      const modelCpuSmooth = smooth("modelCpu", modelProcess.cpu_pct);
+      const modelRamSmooth = smooth("modelRam", modelProcess.ram_mb);
+      const modelMemSmooth = smooth("modelMem", modelProcess.model_weights_mb ?? modelProcess.model_mem_mb);
+
+      let modelMemStr = "";
+      if (modelMemSmooth < 1.0) {
+        modelMemStr = (modelMemSmooth * 1024).toFixed(1) + " KB";
       } else {
-        modelRamStr = modelRamSmooth.toFixed(2) + " MB";
+        modelMemStr = modelMemSmooth.toFixed(2) + " MB";
       }
 
       cells.push(`
         <div class="telemetry-cell">
           <span class="label">Device</span>
-          <span class="value font-mono" style="color: ${devColor}">${tel.device.toUpperCase()}</span>
+          <span class="value font-mono" style="color: ${devColor}">${(tel.device || "cpu").toUpperCase()}</span>
         </div>
       `);
       cells.push(`
         <div class="telemetry-cell">
-          <span class="label">Total CPU</span>
-          <span class="value font-mono">${totalCpuSmooth.toFixed(1)}%</span>
+          <span class="label">Infer</span>
+          <span class="value font-mono">${smooth("inferMs", tel.infer_ms).toFixed(2)} ms</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">System CPU</span>
+          <span class="value font-mono">${sysCpuSmooth.toFixed(1)}%</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">API CPU</span>
+          <span class="value font-mono">${apiCpuSmooth.toFixed(1)}%</span>
         </div>
       `);
       cells.push(`
         <div class="telemetry-cell">
           <span class="label">Model CPU</span>
-          <span class="value font-mono">${modelCpuSmooth.toFixed(2)}%</span>
+          <span class="value font-mono">${modelCpuSmooth.toFixed(1)}%</span>
         </div>
       `);
       cells.push(`
         <div class="telemetry-cell">
-          <span class="label">Program CPU</span>
-          <span class="value font-mono">${codeCpuSmooth.toFixed(2)}%</span>
+          <span class="label">API RAM</span>
+          <span class="value font-mono">${apiRamSmooth.toFixed(1)} MB</span>
         </div>
       `);
       cells.push(`
         <div class="telemetry-cell">
-          <span class="label">Program Memory</span>
-          <span class="value font-mono">${programRamSmooth.toFixed(1)} MB</span>
+          <span class="label">Worker RAM</span>
+          <span class="value font-mono">${modelRamSmooth.toFixed(1)} MB</span>
         </div>
       `);
       cells.push(`
         <div class="telemetry-cell">
-          <span class="label">Model Memory</span>
-          <span class="value font-mono">${modelRamStr}</span>
+          <span class="label">Weights</span>
+          <span class="value font-mono">${modelMemStr}</span>
         </div>
       `);
 
       if (tel.gpu) {
         let modelVramSmooth = smooth("modelVram", tel.gpu.model_allocated_mb);
         let gpuVramSmooth = smooth("gpuVram", tel.gpu.system_pct);
-        
+
         cells.push(`
           <div class="telemetry-cell" style="border-color: rgba(6, 182, 212, 0.25)">
             <span class="label" style="color: var(--accent-cyan)">Model VRAM</span>
@@ -448,6 +475,9 @@ async function inferStep() {
     `;
   } finally {
     state.inferring = false;
+    if (state.pendingInfer) {
+      void inferStep();
+    }
   }
 }
 
@@ -844,9 +874,9 @@ function initRig() {
   const camera = new THREE.PerspectiveCamera(36, aspect, 0.1, 100);
   camera.position.set(0, 0.05, 5.25);
   
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(window.devicePixelRatio || 1);
-  renderer.setSize(container.clientWidth, container.clientHeight);
+  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: "low-power" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  renderer.setSize(container.clientWidth, container.clientHeight, false);
   renderer.setClearColor(0x000000, 0);
   
   // Remove only previous canvas, preserve hint overlay
@@ -915,7 +945,6 @@ function initRig() {
     const z = camDist.current * Math.cos(spherical.theta) * Math.cos(spherical.phi);
     camera.position.set(x + panOffset.x, y + panOffset.y, z);
     camera.lookAt(panOffset.x, panOffset.y, 0);
-    camera.updateProjectionMatrix();
   }
 
   renderer.domElement.addEventListener("pointerdown", (event) => {
@@ -965,55 +994,95 @@ function initRig() {
   renderer.domElement.addEventListener("contextmenu", (event) => event.preventDefault());
 
   window.addEventListener("resize", () => {
-    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setSize(container.clientWidth, container.clientHeight, false);
     camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
     applyCamera();
     renderRig();
   });
   applyCamera();
-  state.rig = { scene, camera, renderer, root };
+  state.rig = {
+    scene,
+    camera,
+    renderer,
+    root,
+    materials: createRigMaterials(),
+    pointGeometry: new THREE.SphereGeometry(0.026, 8, 6),
+    dynamicSegments: null,
+    renderPending: false,
+    lastRenderAt: 0,
+    minFrameMs: 1000 / 30,
+  };
   updateRig();
 }
 
 function updateRig() {
   const rig = state.rig;
   if (!rig) return;
-  while (rig.root.children.length) {
-    const child = rig.root.children[0];
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) child.material.dispose();
-    rig.root.remove(child);
-  }
-  const pointGeo = new THREE.SphereGeometry(0.028, 10, 8);
+  const segments = [];
+  drawRigLines(rig.materials, (points, material, pointMaterial) => {
+    segments.push({ points, material, pointMaterial });
+  });
 
-  function lineWithMarkers(points, material, pointMaterial) {
-    const geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
-    rig.root.add(new THREE.Line(geometry, material));
-    if (pointMaterial) {
-      for (const p of points) {
-        const dot = new THREE.Mesh(pointGeo, pointMaterial);
-        dot.position.set(p[0], p[1], p[2]);
-        rig.root.add(dot);
-      }
-    }
+  if (!rig.dynamicSegments || rig.dynamicSegments.length !== segments.length) {
+    clearDynamicRig(rig);
+    rig.dynamicSegments = segments.map((segment) => createRigSegment(rig, segment));
   }
 
-  const mats = {
+  segments.forEach((segment, index) => {
+    syncRigSegment(rig.dynamicSegments[index], segment);
+  });
+  renderRig();
+}
+
+function createRigMaterials() {
+  return {
     brow: new THREE.LineBasicMaterial({ color: 0xfbbf24, linewidth: 2 }),
     eye: new THREE.LineBasicMaterial({ color: 0x06b6d4, linewidth: 2 }),
     cheek: new THREE.LineBasicMaterial({ color: 0xec4899, linewidth: 2 }),
     nose: new THREE.LineBasicMaterial({ color: 0x8b5cf6, linewidth: 2 }),
     mouth: new THREE.LineBasicMaterial({ color: 0xf87171, linewidth: 2 }),
-    
-    // Cyber-glowing color-coded point materials
     browPoint: new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
     eyePoint: new THREE.MeshBasicMaterial({ color: 0x06b6d4 }),
     cheekPoint: new THREE.MeshBasicMaterial({ color: 0xec4899 }),
     nosePoint: new THREE.MeshBasicMaterial({ color: 0x8b5cf6 }),
     mouthPoint: new THREE.MeshBasicMaterial({ color: 0xf87171 }),
   };
-  drawRigLines(mats, lineWithMarkers);
-  renderRig();
+}
+
+function clearDynamicRig(rig) {
+  if (!rig.dynamicSegments) return;
+  rig.dynamicSegments.forEach((segment) => {
+    segment.line.geometry.dispose();
+    rig.root.remove(segment.line);
+    segment.markers.forEach((marker) => rig.root.remove(marker));
+  });
+  rig.dynamicSegments = null;
+}
+
+function createRigSegment(rig, segment) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segment.points.length * 3), 3));
+  const lineObject = new THREE.Line(geometry, segment.material);
+  rig.root.add(lineObject);
+  const markers = segment.points.map(() => {
+    const marker = new THREE.Mesh(rig.pointGeometry, segment.pointMaterial);
+    rig.root.add(marker);
+    return marker;
+  });
+  return { line: lineObject, markers };
+}
+
+function syncRigSegment(rendered, segment) {
+  const position = rendered.line.geometry.attributes.position;
+  if (rendered.markers.length !== segment.points.length) return;
+
+  segment.points.forEach((point, index) => {
+    position.setXYZ(index, point[0], point[1], point[2]);
+    rendered.markers[index].position.set(point[0], point[1], point[2]);
+  });
+  position.needsUpdate = true;
+  rendered.line.geometry.computeBoundingSphere();
 }
 
 function v(name) {
@@ -1047,7 +1116,18 @@ function drawRigLines(m, draw) {
 }
 
 function renderRig() {
-  state.rig.renderer.render(state.rig.scene, state.rig.camera);
+  const rig = state.rig;
+  if (!rig || rig.renderPending) return;
+
+  const delay = Math.max(0, rig.minFrameMs - (performance.now() - rig.lastRenderAt));
+  rig.renderPending = true;
+  window.setTimeout(() => {
+    requestAnimationFrame((now) => {
+      rig.renderPending = false;
+      rig.lastRenderAt = now;
+      rig.renderer.render(rig.scene, rig.camera);
+    });
+  }, delay);
 }
 
 init().catch((error) => {

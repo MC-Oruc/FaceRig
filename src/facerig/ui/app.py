@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 import traceback
 from typing import Any
 
@@ -16,7 +17,6 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import numpy as np
-import onnx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -24,25 +24,18 @@ from pydantic import BaseModel, Field
 import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
-from facerig.training.export_onnx import export_onnx
-from facerig.training.train import TrainingRunConfig, resolve_device, train_model
 from facerig.ui.inference import (
     blendshape_rows,
     build_input_vector,
     default_emotion_values,
     default_style_values,
-    load_checkpoint_model,
-    run_inference,
 )
+from facerig.ui.model_worker import ModelWorker
+from facerig.ui.telemetry import TelemetrySampler
 
-import psutil
-import torch
 
 CONFIG_PATH = ROOT / "configs" / "train_config.yaml"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-
-_PROCESS = psutil.Process()
-_PROCESS.cpu_percent(interval=None)
 
 
 class InferenceRequest(BaseModel):
@@ -74,7 +67,7 @@ class TrainingJobState:
         self.error: str | None = None
         self.status = "idle"
         self.actual_device = "unknown"
-        self.config: TrainingRunConfig | None = None
+        self.config: Any | None = None
 
     def running(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
@@ -84,6 +77,27 @@ training_job = TrainingJobState()
 
 app = FastAPI(title="FaceRig Lab", version="0.1.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.state.model_worker = ModelWorker()
+app.state.telemetry_sampler = TelemetrySampler()
+
+
+def model_worker() -> ModelWorker:
+    return app.state.model_worker
+
+
+def telemetry_sampler() -> TelemetrySampler:
+    return app.state.telemetry_sampler
+
+
+@app.on_event("startup")
+def _on_startup() -> None:
+    model_worker().start()
+    telemetry_sampler().prime(model_worker().pid)
+
+
+@app.on_event("shutdown")
+def _on_shutdown() -> None:
+    model_worker().stop()
 
 
 @app.get("/")
@@ -95,27 +109,28 @@ def index() -> FileResponse:
 def status() -> dict:
     config = _load_config()
     paths = _paths_from_config(config)
+    device = model_worker().device_status()
+    if not device.get("ok"):
+        device = {"auto": "unknown", "cuda_available": False}
     return {
         "emotion_names": EMOTION_NAMES,
         "blendshape_names": BLENDSHAPE_NAMES,
         "paths": {key: str(value) for key, value in paths.items()},
         "files": {key: value.exists() for key, value in paths.items()},
         "device": {
-            "auto": _resolve_device_label("auto"),
-            "cuda_available": _cuda_available(),
+            "auto": device["auto"],
+            "cuda_available": device["cuda_available"],
         },
     }
 
 
 @app.post("/api/infer")
 def infer(request: InferenceRequest) -> dict:
-    import time
-    start_step = time.perf_counter()
-    
+    start = time.perf_counter()
+
     paths = _paths_from_config(_load_config())
-    load_result = load_checkpoint_model(paths["checkpoint"])
-    if not load_result.ok or load_result.model is None:
-        raise HTTPException(status_code=404, detail=load_result.message)
+    if not paths["checkpoint"].exists():
+        raise HTTPException(status_code=404, detail=f"Model file not found: {paths['checkpoint']}")
 
     input_vector = build_input_vector(
         np.asarray(request.emotion_values, dtype=np.float32),
@@ -124,83 +139,36 @@ def infer(request: InferenceRequest) -> dict:
         request.time_since_last_emotion_update,
         np.asarray(request.style_values, dtype=np.float32),
     )
-    
-    start_model = time.perf_counter()
-    output = run_inference(load_result.model, input_vector)
-    model_time = time.perf_counter() - start_model
-    step_time = time.perf_counter() - start_step
-    
-    # Process CPU and memory metrics
-    try:
-        proc_cpu = _PROCESS.cpu_percent(interval=None)
-        num_cores = psutil.cpu_count() or 1
-        
-        # Convert process CPU to standard system CPU percentage (0-100% scale)
-        proc_cpu_sys = proc_cpu / num_cores
-        
-        model_ratio = model_time / max(1e-6, step_time)
-        model_cpu = proc_cpu_sys * model_ratio
-        code_cpu = max(0.0, proc_cpu_sys - model_cpu)
-        
-        proc_ram_mb = _PROCESS.memory_info().rss / (1024 * 1024)
-    except Exception:
-        proc_cpu_sys = 0.0
-        model_cpu = 0.0
-        code_cpu = 0.0
-        proc_ram_mb = 0.0
 
-    # Device metrics & Model specific memory footprint
-    device_type = "cpu"
-    model_mem_mb = 0.0
-    gpu_metrics = None
-    
-    try:
-        # Calculate model weight size in bytes
-        model_weights_bytes = sum(p.numel() * p.element_size() for p in load_result.model.parameters())
-        model_weights_bytes += sum(b.numel() * b.element_size() for b in load_result.model.buffers())
-        model_mem_mb = model_weights_bytes / (1024 * 1024)
-        
-        is_cuda = next(load_result.model.parameters()).is_cuda
-        if is_cuda:
-            device_type = "cuda"
-            # On GPU, use active GPU allocated memory
-            model_mem_mb = torch.cuda.memory_allocated() / (1024 * 1024)
-            model_gpu_reserved_mb = torch.cuda.memory_reserved() / (1024 * 1024)
-            
-            # System-wide GPU VRAM tracking
-            free_vram, total_vram = torch.cuda.mem_get_info()
-            used_vram_mb = (total_vram - free_vram) / (1024 * 1024)
-            total_vram_mb = total_vram / (1024 * 1024)
-            vram_pct = (used_vram_mb / total_vram_mb) * 100
-            
-            gpu_metrics = {
-                "model_allocated_mb": round(model_mem_mb, 2),
-                "model_reserved_mb": round(model_gpu_reserved_mb, 2),
-                "system_used_mb": round(used_vram_mb, 1),
-                "system_total_mb": round(total_vram_mb, 1),
-                "system_pct": round(vram_pct, 1)
-            }
-    except Exception:
-        pass
+    result = model_worker().infer(str(paths["checkpoint"]), input_vector)
+    if not result.get("ok"):
+        raise HTTPException(status_code=500, detail=result.get("error", "Inference failed"))
+
+    total_ms = (time.perf_counter() - start) * 1000.0
+
+    telemetry = telemetry_sampler().sample(model_worker().pid)
+    output = np.asarray(result["output"], dtype=np.float32)
 
     return {
-        "blendshape_values": output.tolist(),
+        "blendshape_values": result["output"],
         "blendshape_rows": blendshape_rows(output),
-        "model_message": load_result.message,
-        "latency_ms": round(step_time * 1000.0, 3),
+        "model_message": result["message"],
+        "latency_ms": round(total_ms, 3),
         "telemetry": {
-            "device": device_type,
-            "cpu": {
-                "total_pct": round(proc_cpu_sys, 2),
-                "model_pct": round(model_cpu, 3),
-                "code_pct": round(code_cpu, 3)
+            "device": result.get("device", "cpu"),
+            "system_cpu_pct": round(telemetry.system_cpu_pct, 1),
+            "api_process": {
+                "cpu_pct": round(telemetry.api_process.cpu_pct, 2),
+                "ram_mb": round(telemetry.api_process.ram_mb, 1),
             },
-            "memory": {
-                "program_ram_mb": round(proc_ram_mb, 2),
-                "model_ram_mb": round(model_mem_mb, 5)
+            "model_process": {
+                "cpu_pct": round(telemetry.model_process.cpu_pct, 2),
+                "ram_mb": round(telemetry.model_process.ram_mb, 1),
+                "model_weights_mb": result.get("model_weights_mb", 0.0),
             },
-            "gpu": gpu_metrics
-        }
+            "infer_ms": result.get("infer_ms", 0.0),
+            "gpu": result.get("gpu"),
+        },
     }
 
 
@@ -242,6 +210,8 @@ def metrics() -> dict:
 
 @app.post("/api/train/start")
 def train_start(request: TrainingRequest) -> dict:
+    from facerig.training.train import TrainingRunConfig
+
     if training_job.running():
         raise HTTPException(status_code=409, detail="Training is already running")
 
@@ -301,6 +271,10 @@ def train_status() -> dict:
 
 @app.post("/api/export")
 def export(request: ExportRequest) -> dict:
+    import onnx
+
+    from facerig.training.export_onnx import export_onnx
+
     config = _load_config()
     paths = _paths_from_config(config)
     opset = int(request.opset_version or config.get("export", {}).get("opset_version", 18))
@@ -325,7 +299,7 @@ def main() -> None:
     uvicorn.run("facerig.ui.app:app", host="127.0.0.1", port=8000, reload=False)
 
 
-def _start_training_job(config: TrainingRunConfig, actual_device: str) -> None:
+def _start_training_job(config: Any, actual_device: str) -> None:
     stop_event = threading.Event()
 
     with training_job.lock:
@@ -342,6 +316,8 @@ def _start_training_job(config: TrainingRunConfig, actual_device: str) -> None:
             training_job.events.append(event)
 
     def worker() -> None:
+        from facerig.training.train import train_model
+
         try:
             result = train_model(config, progress_callback=on_progress, stop_event=stop_event)
             with training_job.lock:
@@ -352,7 +328,7 @@ def _start_training_job(config: TrainingRunConfig, actual_device: str) -> None:
                 training_job.error = traceback.format_exc()
                 training_job.status = "failed"
 
-    thread = threading.Thread(target=worker, name="facerig-training", daemon=True)
+    thread = threading.Thread(target=worker, daemon=True)
     with training_job.lock:
         training_job.thread = thread
     thread.start()
@@ -363,16 +339,21 @@ def _paths_from_config(config: dict) -> dict[str, Path]:
     training_config = config.get("training", {})
     export_config = config.get("export", {})
     return {
-        "data": Path(synthetic_config.get("output_path", "data/synthetic/synthetic_face_rig.npz")),
-        "synthetic_metadata": Path(
+        "data": _project_path(synthetic_config.get("output_path", "data/synthetic/synthetic_face_rig.npz")),
+        "synthetic_metadata": _project_path(
             synthetic_config.get("metadata_path", "data/synthetic/synthetic_face_rig_metadata.json")
         ),
-        "checkpoint": Path(export_config.get("checkpoint_path", "models/facerig_mlp.pt")),
-        "onnx": Path(export_config.get("onnx_path", "models/facerig_mlp.onnx")),
-        "metrics": Path(
+        "checkpoint": _project_path(export_config.get("checkpoint_path", "models/facerig_mlp.pt")),
+        "onnx": _project_path(export_config.get("onnx_path", "models/facerig_mlp.onnx")),
+        "metrics": _project_path(
             training_config.get("metrics_path", "models/facerig_mlp_training_metrics.json")
         ),
     }
+
+
+def _project_path(value: str | Path) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
 
 
 def _load_config(path: Path = CONFIG_PATH) -> dict:
@@ -391,18 +372,14 @@ def _read_json(path: Path) -> dict:
 
 def _resolve_device_label(device: str) -> str:
     try:
+        from facerig.training.train import resolve_device
+
         return str(resolve_device(device))
     except Exception as exc:
         return f"error: {exc}"
 
 
-def _cuda_available() -> bool:
-    import torch
-
-    return bool(torch.cuda.is_available())
-
-
-def _training_config_payload(config: TrainingRunConfig | None) -> dict | None:
+def _training_config_payload(config: Any | None) -> dict | None:
     if config is None:
         return None
     payload = asdict(config)

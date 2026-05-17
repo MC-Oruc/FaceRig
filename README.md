@@ -21,6 +21,47 @@ Parameter based NPC face rig training workspace.
 .\.venv\Scripts\python.exe scripts\run_ui.py
 ```
 
+## UI Layer
+
+Run the local FastAPI UI:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_ui.py
+```
+
+Open:
+
+```text
+http://127.0.0.1:8000
+```
+
+Main tabs:
+
+```text
+Inference -> emotion sliders, style/timing, STEP/PLAY/RESET, blendshape bars, 3D viewport
+Pipeline  -> train/stop controls, live epoch status, live loss chart, ONNX export
+Analytics -> saved training metrics and historical loss table
+```
+
+Typical flow:
+
+```text
+1. Generate synthetic data.
+2. Train the model.
+3. Open the UI.
+4. Use Inference to test emotion/style values.
+5. Use Pipeline to retrain or export ONNX when needed.
+```
+
+The UI reads paths from `configs/train_config.yaml`. Expected outputs are:
+
+```text
+data/synthetic/synthetic_face_rig.npz
+models/facerig_mlp.pt
+models/facerig_mlp.onnx
+models/facerig_mlp_training_metrics.json
+```
+
 Synthetic data options:
 
 ```powershell
