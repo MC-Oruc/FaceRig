@@ -516,13 +516,17 @@ function renderMetricsDetails(data) {
       const trainL = Number.isFinite(row.train_loss) ? Number(row.train_loss).toExponential(6) : "—";
       const valL = Number.isFinite(row.val_loss) ? Number(row.val_loss).toExponential(6) : "—";
       const bestValL = Number.isFinite(row.best_val_loss) ? Number(row.best_val_loss).toExponential(6) : "—";
+      
+      const statusClass = row.stopped ? "stopped" : "finished";
+      const statusText = row.stopped ? "Stopped" : "Normal";
+      
       return `
         <tr>
           <td><strong>Epoch ${row.epoch}</strong></td>
-          <td>${trainL}</td>
-          <td>${valL}</td>
-          <td>${bestValL}</td>
-          <td><span class="${row.stopped ? 'status-stopped' : 'status-finished'}">${row.stopped ? 'Stopped' : 'Normal'}</span></td>
+          <td class="font-mono text-cyan">${trainL}</td>
+          <td class="font-mono text-cyan">${valL}</td>
+          <td class="font-mono text-amber">${bestValL}</td>
+          <td><span class="status-pill ${statusClass}">${statusText}</span></td>
         </tr>
       `;
     }).join("");
