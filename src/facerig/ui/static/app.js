@@ -13,6 +13,7 @@ const state = {
   rig: null,
   lossChart: null,
   metricsChart: null,
+  chartScale: "logarithmic",
 };
 
 async function api(path, options = {}) {
@@ -83,6 +84,7 @@ async function init() {
   $("deviceBadge").textContent = `device: auto -> ${status.device.auto}`;
   buildEmotionControls();
   setupButtons();
+  setupScaleToggles();
   updateSliderFill($("styleA"));
   setupCollapsibles();
   updateBars();
@@ -190,6 +192,30 @@ function setupButtons() {
     drawLoss([]);
   });
   $("exportBtn").addEventListener("click", exportOnnx);
+}
+
+function setupScaleToggles() {
+  document.querySelectorAll(".scale-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scale = btn.dataset.scale;
+      state.chartScale = scale;
+      
+      // Update UI active states for all scale toggle button groups
+      document.querySelectorAll(".scale-btn").forEach((other) => {
+        other.classList.toggle("active", other.dataset.scale === scale);
+      });
+
+      // Update scale on existing charts and redraw
+      if (state.lossChart) {
+        state.lossChart.options.scales.y.type = scale;
+        state.lossChart.update();
+      }
+      if (state.metricsChart) {
+        state.metricsChart.options.scales.y.type = scale;
+        state.metricsChart.update();
+      }
+    });
+  });
 }
 
 function schedulePlayStep() {
@@ -342,8 +368,16 @@ function updateLossChart(chart, canvas, rows, title) {
   }
 
   const labels = rows.map((row, index) => `E${row.epoch || index + 1}`);
-  const trainLoss = rows.map((row) => Number.isFinite(row.train_loss) ? row.train_loss : null);
-  const valLoss = rows.map((row) => Number.isFinite(row.val_loss) ? row.val_loss : null);
+  
+  // Safe filtering: logarithmic scale expects strictly positive values (> 0)
+  const trainLoss = rows.map((row) => {
+    const val = Number(row.train_loss);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  });
+  const valLoss = rows.map((row) => {
+    const val = Number(row.val_loss);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  });
 
   const data = {
     labels,
@@ -374,6 +408,7 @@ function updateLossChart(chart, canvas, rows, title) {
   };
 
   if (chart) {
+    chart.options.scales.y.type = state.chartScale;
     chart.data = data;
     chart.update("none");
     return chart;
@@ -420,6 +455,7 @@ function updateLossChart(chart, canvas, rows, title) {
           border: { color: "rgba(148, 163, 184, 0.25)" },
         },
         y: {
+          type: state.chartScale,
           ticks: {
             color: "#94a3b8",
             callback: (value) => Number(value).toExponential(1),
@@ -446,8 +482,9 @@ function initRig() {
   renderer.setSize(container.clientWidth, container.clientHeight);
   renderer.setClearColor(0x000000, 0);
   
-  // Ensure no duplicate canvases
-  while (container.firstChild) container.removeChild(container.firstChild);
+  // Remove only previous canvas, preserve hint overlay
+  const existingCanvas = container.querySelector("canvas");
+  if (existingCanvas) container.removeChild(existingCanvas);
   container.appendChild(renderer.domElement);
   const root = new THREE.Group();
   scene.add(root);

@@ -28,7 +28,7 @@
     <!-- Inference Section -->
     <section id="inference" class="panel active">
       <div class="grid inference-grid">
-        <aside class="controls">
+        <aside class="controls card">
           <h2>Emotion Parameters</h2>
           <div id="emotionControls"></div>
           <div class="divider"></div>
@@ -52,7 +52,7 @@
           </div>
         </aside>
 
-        <section class="viz-panel">
+        <section class="viz-panel card">
           <h2>Blendshape Output</h2>
           <p id="modelMessage" class="muted"></p>
           <div id="blendshapeBars" class="bars-container"></div>
@@ -64,7 +64,7 @@
           </div>
         </section>
 
-        <section class="preview-panel">
+        <section class="preview-panel card">
           <h2>3D Viewport</h2>
           <div id="rigContainer">
             <div id="rigHint" class="rig-hint">
@@ -82,7 +82,7 @@
 
     <!-- Pipeline Section -->
     <section id="training" class="panel">
-      <div class="section-card">
+      <div class="card">
         <div class="train-layout">
           <div class="train-left">
             <div class="train-form">
@@ -115,6 +115,13 @@
 
       <div class="bottom-row">
         <div class="section-card bottom-left">
+          <div class="chart-header">
+            <h2>Live Loss</h2>
+            <div class="scale-toggle">
+              <button class="scale-btn active" data-scale="logarithmic" title="Logarithmic Scale">LOG</button>
+              <button class="scale-btn" data-scale="linear" title="Linear Scale">LIN</button>
+            </div>
+          </div>
           <canvas id="lossCanvas" width="920" height="240"></canvas>
         </div>
         <div class="section-card bottom-right">
@@ -136,11 +143,17 @@
 
     <!-- Analytics Section -->
     <section id="metrics" class="panel">
-      <div class="section-card">
-        <h2>Historical Analytics</h2>
+      <div class="card">
+        <div class="chart-header">
+          <h2>Historical Analytics</h2>
+          <div class="scale-toggle">
+            <button class="scale-btn active" data-scale="logarithmic" title="Logarithmic Scale">LOG</button>
+            <button class="scale-btn" data-scale="linear" title="Linear Scale">LIN</button>
+          </div>
+        </div>
         <div class="viz-row"><canvas id="metricsCanvas" width="920" height="320"></canvas></div>
       </div>
-      <div class="section-card">
+      <div class="card">
         <h2>Raw Data</h2>
         <pre id="metricsInfo">Loading analytics...</pre>
       </div>
