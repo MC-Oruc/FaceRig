@@ -366,6 +366,22 @@ def train_abort() -> dict:
     return train_status()
 
 
+@app.post("/api/train/clear")
+def train_clear() -> dict:
+    with training_job.lock:
+        if training_job.running():
+            raise HTTPException(status_code=409, detail="Training is running")
+        training_job.events = []
+        training_job.metrics = None
+        training_job.error = None
+        training_job.status = "idle"
+        training_job.actual_device = "unknown"
+        training_job.config = None
+        training_job.stop_event = None
+        training_job.pause_event = None
+    return train_status()
+
+
 @app.get("/api/train/status")
 def train_status() -> dict:
     with training_job.lock:

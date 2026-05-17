@@ -479,9 +479,9 @@ function setupButtons() {
     await api("/api/train/abort", { method: "POST" });
     await refreshTraining();
   });
-  on("clearTrainBtn", "click", () => {
-    renderTrainingLogs(null);
-    drawLoss([]);
+  on("clearTrainBtn", "click", async () => {
+    await api("/api/train/clear", { method: "POST" });
+    await refreshTraining();
   });
   on("exportBtn", "click", exportOnnx);
 }
