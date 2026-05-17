@@ -636,11 +636,7 @@ function updateLossChart(chart, canvas, rows, title) {
       interaction: { mode: "index", intersect: false },
       plugins: {
         title: {
-          display: true,
-          text: title,
-          color: "#f8fafc",
-          align: "start",
-          font: { size: 13, weight: "600" },
+          display: false, // Disabled redundant canvas-drawn title to use clean HTML card headers instead
         },
         legend: {
           labels: {
@@ -670,7 +666,22 @@ function updateLossChart(chart, canvas, rows, title) {
           type: state.chartScale,
           ticks: {
             color: "#94a3b8",
-            callback: (value) => Number(value).toExponential(1),
+            callback: function(value) {
+              if (state.chartScale === "linear") {
+                return value < 0.01 && value > 0 ? value.toExponential(2) : value.toLocaleString();
+              } else {
+                // Clean logarithmic scale ticks: only show powers of 10 and clean minor steps (1, 2, 5) to prevent vertical overlaps
+                const log10 = Math.log10(value);
+                if (Math.abs(log10 - Math.round(log10)) < 1e-9) {
+                  return value.toExponential(0); // e.g. 1e-3
+                }
+                const remain = value / Math.pow(10, Math.floor(log10));
+                if (Math.abs(remain - 2) < 1e-9 || Math.abs(remain - 5) < 1e-9) {
+                  return value.toExponential(0); // e.g. 2e-3, 5e-3
+                }
+                return null; // Skip Drawing overlapping intermediate minor tick labels
+              }
+            }
           },
           grid: { color: "rgba(51, 65, 85, 0.35)" },
           border: { color: "rgba(148, 163, 184, 0.25)" },
