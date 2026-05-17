@@ -44,6 +44,23 @@ class UIApiTests(unittest.TestCase):
         self.assertEqual(len(data["blendshape_values"]), 24)
         self.assertEqual(len(data["blendshape_rows"]), 24)
 
+    def test_inference_websocket(self) -> None:
+        payload = {
+            "emotion_values": [0, 1, 0, 0, 0, 0, 0],
+            "previous_blendshape": [0] * 24,
+            "delta_time": 1 / 30,
+            "time_since_last_emotion_update": 0,
+            "style_values": [0.5, 0.5],
+        }
+
+        with self.client.websocket_connect("/ws/infer") as websocket:
+            websocket.send_json(payload)
+            data = websocket.receive_json()
+
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["blendshape_values"]), 24)
+        self.assertEqual(len(data["blendshape_rows"]), 24)
+
     def test_data_and_metrics_endpoints(self) -> None:
         data = self.client.get("/api/data")
         metrics = self.client.get("/api/metrics")

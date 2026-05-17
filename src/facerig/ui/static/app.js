@@ -16,6 +16,8 @@ const state = {
   chartScale: "logarithmic",
   telemetrySmooth: null,
   pendingInfer: false,
+  inferSocket: null,
+  inferSocketPromise: null,
   device: { selected: "auto", effective: "unknown", cudaAvailable: false, modes: ["auto", "cpu", "cuda"] },
 };
 
@@ -29,6 +31,99 @@ async function api(path, options = {}) {
     throw new Error(text);
   }
   return response.json();
+}
+
+function websocketUrl(path) {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${window.location.host}${path}`;
+}
+
+function connectInferSocket() {
+  if (state.inferSocket && state.inferSocket.readyState === WebSocket.OPEN) {
+    return Promise.resolve(state.inferSocket);
+  }
+  if (state.inferSocketPromise) {
+    return state.inferSocketPromise;
+  }
+
+  state.inferSocketPromise = new Promise((resolve, reject) => {
+    const socket = new WebSocket(websocketUrl("/ws/infer"));
+    const timeout = window.setTimeout(() => {
+      socket.close();
+      reject(new Error("Inference socket timeout"));
+    }, 3000);
+
+    socket.addEventListener("open", () => {
+      window.clearTimeout(timeout);
+      state.inferSocket = socket;
+      state.inferSocketPromise = null;
+      resolve(socket);
+    }, { once: true });
+
+    socket.addEventListener("close", () => {
+      if (state.inferSocket === socket) {
+        state.inferSocket = null;
+      }
+      state.inferSocketPromise = null;
+    });
+
+    socket.addEventListener("error", () => {
+      window.clearTimeout(timeout);
+      state.inferSocketPromise = null;
+      reject(new Error("Inference socket failed"));
+    }, { once: true });
+  });
+  return state.inferSocketPromise;
+}
+
+async function inferViaSocket(payload) {
+  const socket = await connectInferSocket();
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      reject(new Error("Inference socket response timeout"));
+    }, 30000);
+
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      socket.removeEventListener("message", onMessage);
+      socket.removeEventListener("close", onClose);
+      socket.removeEventListener("error", onError);
+    };
+    const onMessage = (event) => {
+      cleanup();
+      const data = JSON.parse(event.data);
+      if (!data.ok) {
+        reject(new Error(data.error || "Inference failed"));
+      } else {
+        delete data.ok;
+        resolve(data);
+      }
+    };
+    const onClose = () => {
+      cleanup();
+      reject(new Error("Inference socket closed"));
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error("Inference socket failed"));
+    };
+
+    socket.addEventListener("message", onMessage);
+    socket.addEventListener("close", onClose);
+    socket.addEventListener("error", onError);
+    socket.send(JSON.stringify(payload));
+  });
+}
+
+async function inferRequest(payload) {
+  try {
+    return await inferViaSocket(payload);
+  } catch {
+    return api("/api/infer", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
 }
 
 function $(id) {
@@ -368,15 +463,12 @@ async function inferStep() {
   state.pendingInfer = false;
   const start = performance.now();
   try {
-    const result = await api("/api/infer", {
-      method: "POST",
-      body: JSON.stringify({
-        emotion_values: state.emotion,
-        previous_blendshape: state.previous,
-        delta_time: state.deltaTime,
-        time_since_last_emotion_update: state.timeSinceUpdate,
-        style_values: state.style,
-      }),
+    const result = await inferRequest({
+      emotion_values: state.emotion,
+      previous_blendshape: state.previous,
+      delta_time: state.deltaTime,
+      time_since_last_emotion_update: state.timeSinceUpdate,
+      style_values: state.style,
     });
     const rtt = performance.now() - start;
     state.previous = result.blendshape_values;
@@ -421,7 +513,7 @@ async function inferStep() {
     `);
     cells.push(`
       <div class="telemetry-cell">
-        <span class="label">Network RTT</span>
+        <span class="label">Stream RTT</span>
         <span class="value font-mono">${rttSmooth.toFixed(1)} ms</span>
       </div>
     `);

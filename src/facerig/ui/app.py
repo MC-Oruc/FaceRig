@@ -17,7 +17,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -145,11 +146,36 @@ def set_device(request: DeviceRequest) -> dict:
 
 @app.post("/api/infer")
 def infer(request: InferenceRequest) -> dict:
+    try:
+        return _run_inference(request)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.websocket("/ws/infer")
+async def infer_socket(websocket: WebSocket) -> None:
+    await websocket.accept()
+    try:
+        while True:
+            payload = await websocket.receive_json()
+            try:
+                request = InferenceRequest(**payload)
+                result = await run_in_threadpool(_run_inference, request)
+                await websocket.send_json({"ok": True, **result})
+            except Exception as exc:
+                await websocket.send_json({"ok": False, "error": str(exc)})
+    except WebSocketDisconnect:
+        return
+
+
+def _run_inference(request: InferenceRequest) -> dict:
     start = time.perf_counter()
 
     paths = _paths_from_config(_load_config())
     if not paths["checkpoint"].exists():
-        raise HTTPException(status_code=404, detail=f"Model file not found: {paths['checkpoint']}")
+        raise FileNotFoundError(f"Model file not found: {paths['checkpoint']}")
 
     input_vector = build_input_vector(
         np.asarray(request.emotion_values, dtype=np.float32),
@@ -161,7 +187,7 @@ def infer(request: InferenceRequest) -> dict:
 
     result = model_worker().infer(str(paths["checkpoint"]), input_vector, selected_device())
     if not result.get("ok"):
-        raise HTTPException(status_code=500, detail=result.get("error", "Inference failed"))
+        raise RuntimeError(result.get("error", "Inference failed"))
 
     total_ms = (time.perf_counter() - start) * 1000.0
 
