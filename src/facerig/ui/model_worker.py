@@ -128,8 +128,70 @@ def _worker_loop(req_q: mp.Queue, res_q: mp.Queue, parent_pid: int) -> None:
                         "gpu": metrics["gpu"],
                     }
                 )
+            elif req["type"] == "benchmark":
+                res_q.put(
+                    {
+                        "ok": True,
+                        "request_id": request_id,
+                        **_benchmark_model(
+                            req["checkpoint_path"],
+                            req["device"],
+                            int(req["iterations"]),
+                            int(req["warmup"]),
+                        ),
+                    }
+                )
         except Exception as exc:
             res_q.put({"ok": False, "request_id": request_id, "error": str(exc)})
+
+
+def _benchmark_model(
+    checkpoint_path: str,
+    device: str,
+    iterations: int,
+    warmup: int,
+) -> dict:
+    iterations = max(1, min(iterations, 10000))
+    warmup = max(0, min(warmup, 1000))
+    load_result = load_checkpoint_model(checkpoint_path, device)
+    if not load_result.ok or load_result.model is None:
+        raise RuntimeError(load_result.message)
+
+    input_vec = np.zeros(35, dtype=np.float32)
+    for _ in range(warmup):
+        run_inference(load_result.model, input_vec)
+
+    start_wall = time.perf_counter()
+    start_cpu = time.process_time()
+    for _ in range(iterations):
+        run_inference(load_result.model, input_vec)
+    cpu_ms = (time.process_time() - start_cpu) * 1000.0
+    wall_ms = (time.perf_counter() - start_wall) * 1000.0
+
+    metrics = _collect_model_metrics(load_result.model)
+    try:
+        import torch
+
+        torch_threads = torch.get_num_threads()
+        torch_interop_threads = torch.get_num_interop_threads()
+    except Exception:
+        torch_threads = None
+        torch_interop_threads = None
+
+    avg_wall_ms = wall_ms / iterations
+    return {
+        "iterations": iterations,
+        "warmup": warmup,
+        "wall_ms_total": round(wall_ms, 3),
+        "cpu_ms_total": round(cpu_ms, 3),
+        "avg_wall_ms": round(avg_wall_ms, 4),
+        "avg_cpu_ms": round(cpu_ms / iterations, 4),
+        "throughput_fps": round(1000.0 / max(avg_wall_ms, 1e-9), 1),
+        "device": metrics["device"],
+        "model_weights_mb": metrics["model_weights_mb"],
+        "torch_threads": torch_threads,
+        "torch_interop_threads": torch_interop_threads,
+    }
 
 
 def _process_is_alive(pid: int) -> bool:
@@ -207,6 +269,24 @@ class ModelWorker:
 
     def device_status(self, device: str) -> dict:
         return self._request({"type": "device_status", "device": device}, timeout_s=10.0)
+
+    def benchmark(
+        self,
+        checkpoint_path: str,
+        device: str,
+        iterations: int = 1000,
+        warmup: int = 50,
+    ) -> dict:
+        return self._request(
+            {
+                "type": "benchmark",
+                "checkpoint_path": checkpoint_path,
+                "device": device,
+                "iterations": iterations,
+                "warmup": warmup,
+            },
+            timeout_s=60.0,
+        )
 
     def _request(self, payload: dict, timeout_s: float = 30.0) -> dict:
         with self._lock:

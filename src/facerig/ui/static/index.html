@@ -54,10 +54,32 @@
               <input id="deltaTime" type="number" min="0.001" max="0.2" value="0.033" step="0.001">
             </label>
           </div>
+          <div class="input-group">
+            <label>Model Output FPS
+              <input id="inferenceFps" type="number" min="1" max="60" value="12" step="1">
+            </label>
+          </div>
+          <div class="input-group">
+            <label>Viewport FPS
+              <input id="renderFps" type="number" min="1" max="60" value="30" step="1">
+            </label>
+          </div>
+          <div class="input-group">
+            <label>Hidden Tab
+              <select id="hiddenTabMode">
+                <option value="pause" selected>Pause inference</option>
+                <option value="slow">Slow inference</option>
+                <option value="run">Keep running</option>
+              </select>
+            </label>
+          </div>
           <div class="button-row">
             <button id="stepBtn">STEP</button>
             <button id="playBtn">PLAY</button>
             <button id="resetBtn">RESET</button>
+          </div>
+          <div class="button-row">
+            <button id="benchmarkBtn" class="ghost">BENCHMARK</button>
           </div>
         </aside>
 

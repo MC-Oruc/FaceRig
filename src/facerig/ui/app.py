@@ -223,6 +223,23 @@ def set_device(request: DeviceRequest) -> dict:
     return _device_payload()
 
 
+@app.post("/api/benchmark")
+def benchmark(request: BenchmarkRequest) -> dict:
+    paths = _paths_from_config(_load_config())
+    if not paths["checkpoint"].exists():
+        raise HTTPException(status_code=404, detail=f"Model file not found: {paths['checkpoint']}")
+
+    result = model_worker().benchmark(
+        str(paths["checkpoint"]),
+        selected_device(),
+        iterations=request.iterations,
+        warmup=request.warmup,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=500, detail=result.get("error", "Benchmark failed"))
+    return result
+
+
 @app.post("/api/infer")
 def infer(request: InferenceRequest) -> dict:
     try:

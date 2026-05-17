@@ -5,10 +5,14 @@ const state = {
   previous: Array(24).fill(0),
   deltaTime: 1 / 30,
   timeSinceUpdate: 0,
+  inferenceFps: 12,
+  renderFps: 30,
+  hiddenTabMode: "pause",
   style: [0.5, 0.5],
   frame: 0,
   playing: false,
   playTimer: null,
+  renderTimer: null,
   inferring: false,
   rig: null,
   lossChart: null,
@@ -196,6 +200,12 @@ function fmtMb(value, digits = 1) {
 function fmtWeight(value) {
   const mb = numberOr(value);
   return mb < 1 ? `${(mb * 1024).toFixed(1)} KB` : `${mb.toFixed(2)} MB`;
+}
+
+function clampNumber(value, min, max, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.max(min, Math.min(max, numeric));
 }
 
 function fmtDuration(seconds) {
@@ -479,7 +489,20 @@ function setupButtons() {
     updateSliderFill($("styleA"));
   });
   on("deltaTime", "change", () => {
-    state.deltaTime = Number($("deltaTime").value);
+    state.deltaTime = clampNumber($("deltaTime").value, 0.001, 0.2, 1 / state.inferenceFps);
+    $("deltaTime").value = state.deltaTime.toFixed(3);
+  });
+  on("inferenceFps", "change", () => {
+    state.inferenceFps = clampNumber($("inferenceFps").value, 1, 60, 12);
+    $("inferenceFps").value = String(Math.round(state.inferenceFps));
+  });
+  on("renderFps", "change", () => {
+    state.renderFps = clampNumber($("renderFps").value, 1, 60, 30);
+    $("renderFps").value = String(Math.round(state.renderFps));
+    if (state.rig) state.rig.minFrameMs = 1000 / state.renderFps;
+  });
+  on("hiddenTabMode", "change", () => {
+    state.hiddenTabMode = $("hiddenTabMode").value;
   });
   on("stepBtn", "click", inferStep);
   on("resetBtn", "click", async () => {
@@ -494,11 +517,15 @@ function setupButtons() {
     $("playBtn").textContent = state.playing ? "Pause" : "Play";
     if (state.playing) {
       schedulePlayStep();
+      scheduleRenderStep();
     } else {
       clearTimeout(state.playTimer);
+      clearTimeout(state.renderTimer);
       state.playTimer = null;
+      state.renderTimer = null;
     }
   });
+  on("benchmarkBtn", "click", runBenchmark);
   on("startTrainBtn", "click", trainingAction);
   on("abortTrainBtn", "click", async () => {
     await api("/api/train/abort", { method: "POST" });
@@ -507,6 +534,12 @@ function setupButtons() {
     await api("/api/train/clear", { method: "POST" });
   });
   on("exportBtn", "click", exportOnnx);
+  document.addEventListener("visibilitychange", () => {
+    if (!state.playing) return;
+    clearTimeout(state.playTimer);
+    state.playTimer = null;
+    schedulePlayStep();
+  });
 }
 
 function setupScaleToggles() {
@@ -535,10 +568,25 @@ function setupScaleToggles() {
 
 function schedulePlayStep() {
   if (!state.playing) return;
+  if (document.visibilityState === "hidden" && state.hiddenTabMode === "pause") {
+    state.playTimer = setTimeout(schedulePlayStep, 1000);
+    return;
+  }
+  const intervalMs = document.visibilityState === "hidden" && state.hiddenTabMode === "slow"
+    ? 1000
+    : 1000 / Math.max(1, state.inferenceFps);
   state.playTimer = setTimeout(async () => {
     await inferStep();
     schedulePlayStep();
-  }, Math.max(30, state.deltaTime * 1000));
+  }, Math.max(16, intervalMs));
+}
+
+function scheduleRenderStep() {
+  if (!state.playing) return;
+  state.renderTimer = setTimeout(() => {
+    updateRig();
+    scheduleRenderStep();
+  }, Math.max(16, 1000 / Math.max(1, state.renderFps)));
 }
 
 async function inferStep() {
@@ -562,7 +610,7 @@ async function inferStep() {
     state.frame += 1;
     state.timeSinceUpdate = Math.min(state.timeSinceUpdate + state.deltaTime, 5.0);
     $("modelMessage").textContent = result.model_message || "";
-    const fpsVal = 1 / Math.max(0.001, state.deltaTime);
+    const fpsVal = state.inferenceFps;
     const modelLatency = result.latency_ms || 0;
     
     // EMA Smooth helper to prevent flickering
@@ -633,7 +681,9 @@ async function inferStep() {
     $("frameInfo").innerHTML = telemetryHtml;
     updateBars();
     updateTable();
-    updateRig();
+    if (!state.playing) {
+      updateRig();
+    }
   } catch (error) {
     $("frameInfo").innerHTML = `
       <div class="telemetry-grid" style="border-color: rgba(239, 68, 68, 0.3); grid-template-columns: 1fr;">
@@ -647,6 +697,39 @@ async function inferStep() {
     state.inferring = false;
     if (state.pendingInfer) {
       void inferStep();
+    }
+  }
+}
+
+async function runBenchmark() {
+  const button = $("benchmarkBtn");
+  const oldText = button ? button.textContent : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "BENCH...";
+  }
+  try {
+    const result = await api("/api/benchmark", {
+      method: "POST",
+      body: JSON.stringify({ iterations: 1000, warmup: 50 }),
+    });
+    const device = String(result.device || "cpu").toUpperCase();
+    $("frameInfo").innerHTML = `
+      <div class="telemetry-grid">
+        ${telemetryCell("Bench Device", device)}
+        ${telemetryCell("Avg Wall", fmtMs(result.avg_wall_ms, 4))}
+        ${telemetryCell("Avg CPU", fmtMs(result.avg_cpu_ms, 4))}
+        ${telemetryCell("Throughput", `${numberOr(result.throughput_fps).toFixed(0)} FPS`)}
+        ${telemetryCell("Iterations", result.iterations)}
+        ${telemetryCell("Torch Threads", result.torch_threads ?? "N/A")}
+      </div>
+    `;
+  } catch (error) {
+    $("frameInfo").innerHTML = `<div class="muted">Benchmark failed: ${escapeHtml(error.message)}</div>`;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = oldText;
     }
   }
 }

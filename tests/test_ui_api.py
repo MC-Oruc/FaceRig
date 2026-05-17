@@ -77,6 +77,15 @@ class UIApiTests(unittest.TestCase):
         self.assertIn("diagnoses", payload)
         self.assertIn("metrics", payload)
 
+    def test_benchmark_endpoint(self) -> None:
+        response = self.client.post("/api/benchmark", json={"iterations": 3, "warmup": 1})
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["iterations"], 3)
+        self.assertGreater(payload["avg_wall_ms"], 0)
+
     def test_device_endpoint_controls_global_device(self) -> None:
         response = self.client.post("/api/device", json={"device": "cpu"})
         self.assertEqual(response.status_code, 200)
