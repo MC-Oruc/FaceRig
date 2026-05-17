@@ -18,6 +18,7 @@ const state = {
   pendingInfer: false,
   inferSocket: null,
   inferSocketPromise: null,
+  trainSocket: null,
   device: { selected: "auto", effective: "unknown", cudaAvailable: false, modes: ["auto", "cpu", "cuda"] },
 };
 
@@ -124,6 +125,23 @@ async function inferRequest(payload) {
       body: JSON.stringify(payload),
     });
   }
+}
+
+function connectTrainSocket() {
+  if (state.trainSocket && state.trainSocket.readyState === WebSocket.OPEN) {
+    return;
+  }
+  const socket = new WebSocket(websocketUrl("/ws/train"));
+  state.trainSocket = socket;
+  socket.addEventListener("message", (event) => {
+    renderTraining(JSON.parse(event.data));
+  });
+  socket.addEventListener("close", () => {
+    if (state.trainSocket === socket) {
+      state.trainSocket = null;
+      window.setTimeout(connectTrainSocket, 1000);
+    }
+  });
 }
 
 function $(id) {
@@ -333,7 +351,6 @@ function setupTabs() {
       if (button.dataset.tab === "metrics") loadMetrics();
       if (button.dataset.tab === "training") {
         loadData();
-        refreshTraining();
       }
     });
   });
@@ -348,6 +365,7 @@ async function init() {
   setDeviceState(status.device);
   buildEmotionControls();
   setupButtons();
+  connectTrainSocket();
   setupScaleToggles();
   if ($("styleA")) updateSliderFill($("styleA"));
   setupCollapsibles();
@@ -357,12 +375,6 @@ async function init() {
     initRig();
     await inferStep();
   }, 100);
-  setInterval(() => {
-    const trainingTab = document.querySelector('.tab[data-tab="training"]');
-    if (trainingTab && trainingTab.classList.contains("active")) {
-      refreshTraining();
-    }
-  }, 1000);
 }
 
 function buildEmotionControls() {
@@ -477,11 +489,9 @@ function setupButtons() {
   on("startTrainBtn", "click", trainingAction);
   on("abortTrainBtn", "click", async () => {
     await api("/api/train/abort", { method: "POST" });
-    await refreshTraining();
   });
   on("clearTrainBtn", "click", async () => {
     await api("/api/train/clear", { method: "POST" });
-    await refreshTraining();
   });
   on("exportBtn", "click", exportOnnx);
 }
@@ -752,9 +762,7 @@ async function startTraining() {
     divergence_loss: Number($("divergenceLoss").value),
     overfit_gap_ratio: Number($("overfitGapRatio").value),
   };
-  const data = await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
-  renderTrainingLogs(compactTrainingState(data));
-  updateTrainingActionButton(data);
+  await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
 }
 
 async function trainingAction() {
@@ -765,10 +773,7 @@ async function trainingAction() {
     await api("/api/train/resume", { method: "POST" });
   } else if (status !== "stopping") {
     await startTraining();
-    await refreshTraining();
-    return;
   }
-  await refreshTraining();
 }
 
 function updateTrainingActionButton(data) {
@@ -788,8 +793,7 @@ function updateTrainingActionButton(data) {
   }
 }
 
-async function refreshTraining() {
-  const data = await api("/api/train/status");
+function renderTraining(data) {
   const statusEl = $("trainStatus");
   statusEl.textContent = data.status;
   statusEl.className = `status-${data.status}`;

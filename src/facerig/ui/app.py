@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -70,7 +71,9 @@ class ExportRequest(BaseModel):
 
 class TrainingJobState:
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.version = 0
+        self.subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict]]] = []
         self.thread: threading.Thread | None = None
         self.stop_event: threading.Event | None = None
         self.pause_event: threading.Event | None = None
@@ -83,6 +86,47 @@ class TrainingJobState:
 
     def running(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
+
+    def touch(self) -> None:
+        self.version += 1
+        payload = self._snapshot_unlocked()
+        for loop, queue in list(self.subscribers):
+            loop.call_soon_threadsafe(_offer_training_payload, queue, payload)
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return self._snapshot_unlocked()
+
+    def subscribe(self) -> asyncio.Queue[dict]:
+        queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=10)
+        loop = asyncio.get_running_loop()
+        with self.lock:
+            self.subscribers.append((loop, queue))
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue[dict]) -> None:
+        with self.lock:
+            self.subscribers = [
+                (loop, item) for loop, item in self.subscribers if item is not queue
+            ]
+
+    def _snapshot_unlocked(self) -> dict:
+        return {
+            "version": self.version,
+            "status": self.status,
+            "running": self.running(),
+            "actual_device": self.actual_device,
+            "events": list(self.events),
+            "metrics": self.metrics,
+            "error": self.error,
+            "config": _training_config_payload(self.config),
+        }
+
+
+def _offer_training_payload(queue: asyncio.Queue[dict], payload: dict) -> None:
+    if queue.full():
+        queue.get_nowait()
+    queue.put_nowait(payload)
 
 
 training_job = TrainingJobState()
@@ -176,6 +220,20 @@ async def infer_socket(websocket: WebSocket) -> None:
                 await websocket.send_json({"ok": False, "error": str(exc)})
     except WebSocketDisconnect:
         return
+
+
+@app.websocket("/ws/train")
+async def train_socket(websocket: WebSocket) -> None:
+    await websocket.accept()
+    queue = training_job.subscribe()
+    try:
+        await websocket.send_json(training_job.snapshot())
+        while True:
+            await websocket.send_json(await queue.get())
+    except WebSocketDisconnect:
+        return
+    finally:
+        training_job.unsubscribe(queue)
 
 
 def _run_inference(request: InferenceRequest) -> dict:
@@ -330,7 +388,7 @@ def train_start(request: TrainingRequest) -> dict:
         ),
     )
     _start_training_job(run_config, actual_device)
-    return train_status()
+    return {"ok": True}
 
 
 @app.post("/api/train/stop")
@@ -340,7 +398,8 @@ def train_pause() -> dict:
             training_job.pause_event.set()
             training_job.status = "paused"
             training_job.events.append({"event": "paused", "time": time.time()})
-    return train_status()
+            training_job.touch()
+    return {"ok": True}
 
 
 @app.post("/api/train/resume")
@@ -351,7 +410,8 @@ def train_resume() -> dict:
         if training_job.running():
             training_job.status = "running"
             training_job.events.append({"event": "resumed", "time": time.time()})
-    return train_status()
+            training_job.touch()
+    return {"ok": True}
 
 
 @app.post("/api/train/abort")
@@ -363,7 +423,8 @@ def train_abort() -> dict:
             training_job.pause_event.clear()
         if training_job.running():
             training_job.status = "stopping"
-    return train_status()
+            training_job.touch()
+    return {"ok": True}
 
 
 @app.post("/api/train/clear")
@@ -379,22 +440,8 @@ def train_clear() -> dict:
         training_job.config = None
         training_job.stop_event = None
         training_job.pause_event = None
-    return train_status()
-
-
-@app.get("/api/train/status")
-def train_status() -> dict:
-    with training_job.lock:
-        thread_alive = training_job.running()
-        return {
-            "status": training_job.status,
-            "running": thread_alive,
-            "actual_device": training_job.actual_device,
-            "events": list(training_job.events),
-            "metrics": training_job.metrics,
-            "error": training_job.error,
-            "config": _training_config_payload(training_job.config),
-        }
+        training_job.touch()
+    return {"ok": True}
 
 
 @app.post("/api/export")
@@ -445,6 +492,7 @@ def _start_training_job(config: Any, actual_device: str) -> None:
         with training_job.lock:
             event.setdefault("time", time.time())
             training_job.events.append(event)
+            training_job.touch()
 
     def worker() -> None:
         from facerig.training.train import train_model
@@ -459,14 +507,17 @@ def _start_training_job(config: Any, actual_device: str) -> None:
             with training_job.lock:
                 training_job.metrics = result
                 training_job.status = "stopped" if result.get("stopped") else "finished"
+                training_job.touch()
         except Exception:
             with training_job.lock:
                 training_job.error = traceback.format_exc()
                 training_job.status = "failed"
+                training_job.touch()
 
     thread = threading.Thread(target=worker, daemon=True)
     with training_job.lock:
         training_job.thread = thread
+        training_job.touch()
     thread.start()
 
 
