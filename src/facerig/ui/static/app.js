@@ -59,6 +59,58 @@ function compactTrainingState(data) {
   };
 }
 
+function renderTrainingLogs(compactData) {
+  const container = $("trainJsonDetails");
+  if (!container) return;
+
+  if (!compactData) {
+    container.innerHTML = `<div class="muted padding-12">Waiting for training session...</div>`;
+    return;
+  }
+
+  let statusClass = `status-${compactData.status}`;
+  let statusText = compactData.status.toUpperCase();
+
+  let errorHtml = "";
+  if (compactData.error) {
+    errorHtml = `
+      <div class="error-panel">
+        <div class="error-header font-bold text-red">Training Error (Traceback)</div>
+        <pre class="error-body">${compactData.error}</pre>
+      </div>
+    `;
+  }
+
+  const cpName = compactData.checkpoint ? compactData.checkpoint.split(/[\\/]/).pop() : "—";
+  const onnxName = compactData.onnx ? compactData.onnx.split(/[\\/]/).pop() : "—";
+
+  container.innerHTML = `
+    <div class="logs-meta-panel">
+      <div class="detail-row">
+        <span class="detail-label">Job Status</span>
+        <span class="detail-val"><strong class="${statusClass}">${statusText}</strong></span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Active Device</span>
+        <span class="detail-val font-mono">${compactData.device ? compactData.device.toUpperCase() : "N/A"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Current Epoch</span>
+        <span class="detail-val font-mono">${compactData.epoch || "0/0"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">PyTorch Checkpoint</span>
+        <span class="detail-val font-mono text-amber" title="${compactData.checkpoint || ''}">${cpName}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">ONNX Export Model</span>
+        <span class="detail-val font-mono text-cyan" title="${compactData.onnx || ''}">${onnxName}</span>
+      </div>
+      ${errorHtml}
+    </div>
+  `;
+}
+
 function setupTabs() {
   document.querySelectorAll(".tab").forEach((button) => {
     button.addEventListener("click", () => {
@@ -307,7 +359,63 @@ function updateBars() {
 }
 
 async function loadData() {
-  setJson("dataInfo", await api("/api/data"));
+  const data = await api("/api/data");
+  renderDatasetDetails(data);
+}
+
+function renderDatasetDetails(data) {
+  const container = $("datasetDetails");
+  if (!container) return;
+  
+  if (!data || !data.data_exists) {
+    container.innerHTML = `<div class="muted padding-12">No dataset files found. Please generate synthetic data first.</div>`;
+    return;
+  }
+
+  const pathParts = data.data_path.split(/[\\/]/);
+  const fileName = pathParts[pathParts.length - 1];
+  
+  const xShapeText = data.x_shape ? `${data.x_shape[0].toLocaleString()} samples × ${data.x_shape[1]} inputs` : "—";
+  const yShapeText = data.y_shape ? `${data.y_shape[0].toLocaleString()} samples × ${data.y_shape[1]} targets` : "—";
+  const xType = data.x_dtype ? data.x_dtype : "—";
+  const yType = data.y_dtype ? data.y_dtype : "—";
+
+  let metaHtml = "";
+  if (data.metadata) {
+    const m = data.metadata;
+    metaHtml = `
+      <div class="detail-row">
+        <span class="detail-label">Generator Seed</span>
+        <span class="detail-val font-mono">${m.seed ?? "N/A"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Temperature</span>
+        <span class="detail-val font-mono">${m.temperature ?? "N/A"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Target Frames</span>
+        <span class="detail-val font-mono">${m.num_frames ? m.num_frames.toLocaleString() : "N/A"}</span>
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    <div class="dataset-meta-panel">
+      <div class="detail-row">
+        <span class="detail-label">File Name</span>
+        <span class="detail-val font-mono text-cyan" title="${data.data_path}">${fileName}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Features (X)</span>
+        <span class="detail-val"><strong>${xShapeText}</strong> <span class="muted font-mono">(${xType})</span></span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Targets (y)</span>
+        <span class="detail-val"><strong>${yShapeText}</strong> <span class="muted font-mono">(${yType})</span></span>
+      </div>
+      ${metaHtml}
+    </div>
+  `;
 }
 
 async function startTraining() {
@@ -318,7 +426,7 @@ async function startTraining() {
     device: $("trainDevice").value,
   };
   const data = await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
-  setJson("trainJson", compactTrainingState(data), true);
+  renderTrainingLogs(compactTrainingState(data));
 }
 
 async function refreshTraining() {
@@ -336,7 +444,7 @@ async function refreshTraining() {
   $("valLossMetric").textContent = last ? last.val_loss.toFixed(6) : "-";
   $("trainProgress").value = last && total ? last.epoch / total : 0;
   drawLoss(epochs);
-  setJson("trainJson", compactTrainingState(data), true);
+  renderTrainingLogs(compactTrainingState(data));
 }
 
 async function exportOnnx() {
