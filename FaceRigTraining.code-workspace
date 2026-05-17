@@ -13,6 +13,10 @@
     "files.exclude": {
       "**/__pycache__": true,
       "**/.pytest_cache": true
+    },
+    "workbench.colorCustomizations": {
+      "minimap.background": "#00000000",
+      "scrollbar.shadow": "#00000000"
     }
   }
 }
