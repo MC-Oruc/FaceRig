@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import threading
+import time
 
 import torch
 from torch import nn
@@ -36,6 +37,13 @@ class TrainingRunConfig:
     num_workers: int = 0
     log_interval: int = 10
     seed: int = 42
+    early_stopping_patience: int = 12
+    early_stopping_min_delta: float = 0.00001
+    early_stopping_min_epochs: int = 10
+    target_val_loss: float = 0.0004
+    target_train_loss: float = 0.00025
+    divergence_loss: float = 0.25
+    overfit_gap_ratio: float = 4.0
 
 
 def main() -> None:
@@ -76,6 +84,13 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         num_workers=int(training_config.get("num_workers", 0)),
         log_interval=int(training_config.get("log_interval", 10)),
         seed=int(training_config.get("seed", 42)),
+        early_stopping_patience=int(training_config.get("early_stopping_patience", 12)),
+        early_stopping_min_delta=float(training_config.get("early_stopping_min_delta", 0.00001)),
+        early_stopping_min_epochs=int(training_config.get("early_stopping_min_epochs", 10)),
+        target_val_loss=float(training_config.get("target_val_loss", 0.0004)),
+        target_train_loss=float(training_config.get("target_train_loss", 0.00025)),
+        divergence_loss=float(training_config.get("divergence_loss", 0.25)),
+        overfit_gap_ratio=float(training_config.get("overfit_gap_ratio", 4.0)),
     )
 
 
@@ -86,6 +101,7 @@ def train_model(
     config: TrainingRunConfig,
     progress_callback: ProgressCallback | None = None,
     stop_event: threading.Event | None = None,
+    pause_event: threading.Event | None = None,
 ) -> dict:
     """Train the MLP and save checkpoint + metrics."""
 
@@ -123,6 +139,10 @@ def train_model(
     best_val_loss = float("inf")
     best_state: dict[str, torch.Tensor] | None = None
     stopped = False
+    early_stopped = False
+    stop_reason: str | None = None
+    stale_epochs = 0
+    run_started_at = time.perf_counter()
 
     if progress_callback is not None:
         progress_callback(
@@ -136,27 +156,40 @@ def train_model(
         )
 
     for epoch in range(1, config.epochs + 1):
-        if stop_event is not None and stop_event.is_set():
+        if _wait_if_paused(pause_event, stop_event):
             stopped = True
+            stop_reason = "aborted"
             break
 
-        train_loss = _train_epoch(model, train_loader, loss_fn, optimizer, device)
+        train_loss = _train_epoch(model, train_loader, loss_fn, optimizer, device, stop_event, pause_event)
         if stop_event is not None and stop_event.is_set():
             stopped = True
+            stop_reason = "aborted"
 
         val_loss = _evaluate(model, val_loader, loss_fn, device)
+        elapsed_seconds = time.perf_counter() - run_started_at
+        avg_epoch_seconds = elapsed_seconds / max(1, epoch)
+        remaining_seconds = avg_epoch_seconds * max(0, config.epochs - epoch)
+        improved = val_loss < (best_val_loss - config.early_stopping_min_delta)
         row = {
             "epoch": epoch,
             "train_loss": train_loss,
             "val_loss": val_loss,
             "best_val_loss": min(best_val_loss, val_loss),
             "stopped": stopped,
+            "elapsed_seconds": elapsed_seconds,
+            "eta_seconds": remaining_seconds,
+            "early_stopped": False,
+            "stop_reason": None,
         }
         history.append(row)
 
-        if val_loss < best_val_loss:
+        if improved:
             best_val_loss = val_loss
             best_state = {name: tensor.detach().cpu().clone() for name, tensor in model.state_dict().items()}
+            stale_epochs = 0
+        else:
+            stale_epochs += 1
 
         if _should_log(epoch, config):
             print(f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}")
@@ -165,6 +198,14 @@ def train_model(
             progress_callback({"event": "epoch", **row})
 
         if stopped:
+            break
+        stop_reason = _automatic_stop_reason(epoch, train_loss, val_loss, stale_epochs, config)
+        if stop_reason is not None:
+            early_stopped = True
+            history[-1]["early_stopped"] = True
+            history[-1]["stop_reason"] = stop_reason
+            if progress_callback is not None:
+                progress_callback({"event": "auto_stopped", **history[-1]})
             break
 
     if best_state is not None:
@@ -182,6 +223,8 @@ def train_model(
             "final_train_loss": None,
             "final_val_loss": None,
             "stopped": True,
+            "early_stopped": False,
+            "stop_reason": stop_reason or "aborted",
             "history": history,
         }
     else:
@@ -196,6 +239,8 @@ def train_model(
             "final_train_loss": history[-1]["train_loss"],
             "final_val_loss": history[-1]["val_loss"],
             "stopped": stopped,
+            "early_stopped": early_stopped,
+            "stop_reason": stop_reason,
             "history": history,
         }
     checkpoint = {
@@ -242,11 +287,15 @@ def _train_epoch(
     loss_fn: nn.Module,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
+    stop_event: threading.Event | None = None,
+    pause_event: threading.Event | None = None,
 ) -> float:
     model.train()
     total_loss = 0.0
     total_rows = 0
     for x_batch, y_batch in loader:
+        if _wait_if_paused(pause_event, stop_event):
+            break
         x_batch = x_batch.to(device)
         y_batch = y_batch.to(device)
         optimizer.zero_grad(set_to_none=True)
@@ -258,6 +307,41 @@ def _train_epoch(
         total_loss += float(loss.detach().cpu()) * batch_size
         total_rows += batch_size
     return total_loss / max(1, total_rows)
+
+
+def _wait_if_paused(
+    pause_event: threading.Event | None,
+    stop_event: threading.Event | None,
+) -> bool:
+    while pause_event is not None and pause_event.is_set():
+        if stop_event is not None and stop_event.is_set():
+            return True
+        time.sleep(0.1)
+    return stop_event is not None and stop_event.is_set()
+
+
+def _automatic_stop_reason(
+    epoch: int,
+    train_loss: float,
+    val_loss: float,
+    stale_epochs: int,
+    config: TrainingRunConfig,
+) -> str | None:
+    if epoch < config.early_stopping_min_epochs:
+        return None
+    if val_loss <= config.target_val_loss:
+        return "target_val_loss"
+    if train_loss <= config.target_train_loss and val_loss <= config.target_val_loss * 1.5:
+        return "target_train_loss"
+    if val_loss >= config.divergence_loss:
+        return "divergence_loss"
+    if stale_epochs >= config.early_stopping_patience:
+        return "plateau"
+    if stale_epochs >= max(3, config.early_stopping_patience // 2):
+        safe_train_loss = max(train_loss, 1e-12)
+        if val_loss / safe_train_loss >= config.overfit_gap_ratio:
+            return "overfit_gap"
+    return None
 
 
 @torch.no_grad()

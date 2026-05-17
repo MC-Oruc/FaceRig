@@ -713,27 +713,65 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 }
 
 /* ===== PIPELINE PAGE ===== */
+.pipeline-card {
+  padding: 18px;
+}
+
 .train-layout {
   display: grid;
-  grid-template-columns: 2fr 3fr;
-  gap: 24px;
+  grid-template-columns: minmax(360px, 0.95fr) minmax(520px, 1.45fr);
+  gap: 18px 24px;
   align-items: start;
+}
+
+.train-left,
+.train-right {
+  min-width: 0;
+}
+
+.train-left {
+  display: grid;
+  gap: 12px;
 }
 
 .train-left .train-form {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 10px;
 }
 
-.train-left .button-row { margin-top: 0; }
+.auto-stop-form {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 120px repeat(7, minmax(104px, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.form-subhead {
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.auto-stop-form .form-subhead {
+  align-self: center;
+  color: var(--accent-amber);
+}
+
+.train-left .button-row {
+  margin-top: 2px;
+}
 
 .train-right .metrics-row {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 10px;
-  margin: 0 0 10px;
+  margin: 0 0 24px;
 }
 
 .metric-card {
@@ -766,7 +804,7 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 
 progress {
   width: 100%;
-  height: 6px;
+  height: 7px;
   border-radius: 9999px;
   overflow: hidden;
   background: var(--bg-secondary);
@@ -877,6 +915,7 @@ pre {
 .status-idle { color: var(--text-muted) !important; }
 .status-running { color: var(--accent-cyan) !important; }
 .status-stopping { color: var(--accent-orange) !important; }
+.status-paused { color: var(--accent-orange) !important; }
 .status-stopped { color: var(--accent-purple) !important; }
 .status-finished { color: var(--accent-green) !important; }
 .status-failed { color: var(--accent-red) !important; }
@@ -1139,6 +1178,12 @@ canvas {
   .train-left .train-form {
     grid-template-columns: repeat(2, 1fr);
   }
+  .auto-stop-form {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .auto-stop-form .form-subhead {
+    grid-column: 1 / -1;
+  }
   .train-right .metrics-row {
     grid-template-columns: repeat(3, 1fr);
   }
@@ -1164,6 +1209,9 @@ canvas {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .train-left .train-form {
+    grid-template-columns: 1fr;
+  }
+  .auto-stop-form {
     grid-template-columns: 1fr;
   }
   .train-right .metrics-row {

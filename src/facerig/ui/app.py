@@ -51,6 +51,13 @@ class TrainingRequest(BaseModel):
     epochs: int = 50
     batch_size: int = 256
     learning_rate: float = 0.001
+    early_stopping_patience: int | None = None
+    early_stopping_min_delta: float | None = None
+    early_stopping_min_epochs: int | None = None
+    target_val_loss: float | None = None
+    target_train_loss: float | None = None
+    divergence_loss: float | None = None
+    overfit_gap_ratio: float | None = None
 
 
 class DeviceRequest(BaseModel):
@@ -66,6 +73,7 @@ class TrainingJobState:
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
         self.stop_event: threading.Event | None = None
+        self.pause_event: threading.Event | None = None
         self.events: list[dict] = []
         self.metrics: dict | None = None
         self.error: str | None = None
@@ -285,16 +293,74 @@ def train_start(request: TrainingRequest) -> dict:
         num_workers=int(training_config.get("num_workers", 0)),
         log_interval=int(training_config.get("log_interval", 10)),
         seed=int(training_config.get("seed", 42)),
+        early_stopping_patience=int(
+            request.early_stopping_patience
+            if request.early_stopping_patience is not None
+            else training_config.get("early_stopping_patience", 12)
+        ),
+        early_stopping_min_delta=float(
+            request.early_stopping_min_delta
+            if request.early_stopping_min_delta is not None
+            else training_config.get("early_stopping_min_delta", 0.00001)
+        ),
+        early_stopping_min_epochs=int(
+            request.early_stopping_min_epochs
+            if request.early_stopping_min_epochs is not None
+            else training_config.get("early_stopping_min_epochs", 10)
+        ),
+        target_val_loss=float(
+            request.target_val_loss
+            if request.target_val_loss is not None
+            else training_config.get("target_val_loss", 0.0004)
+        ),
+        target_train_loss=float(
+            request.target_train_loss
+            if request.target_train_loss is not None
+            else training_config.get("target_train_loss", 0.00025)
+        ),
+        divergence_loss=float(
+            request.divergence_loss
+            if request.divergence_loss is not None
+            else training_config.get("divergence_loss", 0.25)
+        ),
+        overfit_gap_ratio=float(
+            request.overfit_gap_ratio
+            if request.overfit_gap_ratio is not None
+            else training_config.get("overfit_gap_ratio", 4.0)
+        ),
     )
     _start_training_job(run_config, actual_device)
     return train_status()
 
 
 @app.post("/api/train/stop")
-def train_stop() -> dict:
+def train_pause() -> dict:
+    with training_job.lock:
+        if training_job.pause_event is not None and training_job.running():
+            training_job.pause_event.set()
+            training_job.status = "paused"
+            training_job.events.append({"event": "paused", "time": time.time()})
+    return train_status()
+
+
+@app.post("/api/train/resume")
+def train_resume() -> dict:
+    with training_job.lock:
+        if training_job.pause_event is not None:
+            training_job.pause_event.clear()
+        if training_job.running():
+            training_job.status = "running"
+            training_job.events.append({"event": "resumed", "time": time.time()})
+    return train_status()
+
+
+@app.post("/api/train/abort")
+def train_abort() -> dict:
     with training_job.lock:
         if training_job.stop_event is not None:
             training_job.stop_event.set()
+        if training_job.pause_event is not None:
+            training_job.pause_event.clear()
         if training_job.running():
             training_job.status = "stopping"
     return train_status()
@@ -347,9 +413,11 @@ def main() -> None:
 
 def _start_training_job(config: Any, actual_device: str) -> None:
     stop_event = threading.Event()
+    pause_event = threading.Event()
 
     with training_job.lock:
         training_job.stop_event = stop_event
+        training_job.pause_event = pause_event
         training_job.events = []
         training_job.metrics = None
         training_job.error = None
@@ -359,13 +427,19 @@ def _start_training_job(config: Any, actual_device: str) -> None:
 
     def on_progress(event: dict) -> None:
         with training_job.lock:
+            event.setdefault("time", time.time())
             training_job.events.append(event)
 
     def worker() -> None:
         from facerig.training.train import train_model
 
         try:
-            result = train_model(config, progress_callback=on_progress, stop_event=stop_event)
+            result = train_model(
+                config,
+                progress_callback=on_progress,
+                stop_event=stop_event,
+                pause_event=pause_event,
+            )
             with training_job.lock:
                 training_job.metrics = result
                 training_job.status = "stopped" if result.get("stopped") else "finished"

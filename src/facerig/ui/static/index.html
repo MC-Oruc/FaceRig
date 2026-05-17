@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=20260517-pipeline-layout">
 </head>
 <body>
   <header class="topbar">
@@ -91,9 +91,10 @@
 
     <!-- Pipeline Section -->
     <section id="training" class="panel">
-      <div class="card">
+      <div class="card pipeline-card">
         <div class="train-layout">
           <div class="train-left">
+            <div class="form-subhead">Run Setup</div>
             <div class="train-form">
               <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="500" value="50"></div>
               <div class="input-group"><label>Batch Size</label><input id="trainBatch" type="number" min="1" max="8192" value="256"></div>
@@ -101,7 +102,7 @@
             </div>
             <div class="button-row">
               <button id="startTrainBtn">START</button>
-              <button id="stopTrainBtn" class="danger">ABORT</button>
+              <button id="abortTrainBtn" class="danger">ABORT</button>
               <button id="clearTrainBtn" class="ghost">CLEAR</button>
               <button id="exportBtn" class="ghost">EXPORT ONNX</button>
             </div>
@@ -112,9 +113,19 @@
               <div class="metric-card"><span>Epoch</span><strong id="trainEpochMetric">0 / 0</strong></div>
               <div class="metric-card"><span>Train Loss</span><strong id="trainLossMetric">—</strong></div>
               <div class="metric-card"><span>Val Loss</span><strong id="valLossMetric">—</strong></div>
-              <div class="metric-card"><span>Device</span><strong id="trainActualDevice">N/A</strong></div>
+              <div class="metric-card"><span>ETA</span><strong id="trainEtaMetric">—</strong></div>
             </div>
             <progress id="trainProgress" max="1" value="0"></progress>
+          </div>
+          <div class="auto-stop-form">
+            <div class="form-subhead">Auto Stop Rules</div>
+            <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.0004" step="0.0001"></label></div>
+            <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.00025" step="0.0001"></label></div>
+            <div class="input-group"><label>Min Epochs<input id="earlyMinEpochs" type="number" min="1" max="500" value="10"></label></div>
+            <div class="input-group"><label>Patience<input id="earlyPatience" type="number" min="1" max="200" value="12"></label></div>
+            <div class="input-group"><label>Min Delta<input id="earlyMinDelta" type="number" min="0" max="1" value="0.00001" step="0.00001"></label></div>
+            <div class="input-group"><label>Divergence<input id="divergenceLoss" type="number" min="0" max="10" value="0.25" step="0.01"></label></div>
+            <div class="input-group"><label>Overfit Ratio<input id="overfitGapRatio" type="number" min="1" max="100" value="4" step="0.1"></label></div>
           </div>
         </div>
       </div>
@@ -170,6 +181,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20260517-pipeline-layout"></script>
 </body>
 </html>

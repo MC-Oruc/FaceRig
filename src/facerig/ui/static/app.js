@@ -130,6 +130,12 @@ function $(id) {
   return document.getElementById(id);
 }
 
+function on(id, eventName, handler) {
+  const element = $(id);
+  if (!element) return;
+  element.addEventListener(eventName, handler);
+}
+
 function numberOr(value, fallback = 0) {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
@@ -159,6 +165,17 @@ function fmtMb(value, digits = 1) {
 function fmtWeight(value) {
   const mb = numberOr(value);
   return mb < 1 ? `${(mb * 1024).toFixed(1)} KB` : `${mb.toFixed(2)} MB`;
+}
+
+function fmtDuration(seconds) {
+  const total = Math.max(0, Math.round(numberOr(seconds, 0)));
+  if (!total) return "—";
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${secs}s`;
+  return `${secs}s`;
 }
 
 function setJson(id, value, compact = false) {
@@ -224,12 +241,14 @@ function compactTrainingState(data) {
   return {
     status: data.status,
     running: data.running,
-    device: data.actual_device,
     epoch: last ? `${last.epoch}/${total}` : `0/${total}`,
     train_loss: last ? Number(last.train_loss.toFixed(8)) : null,
     val_loss: last ? Number(last.val_loss.toFixed(8)) : null,
     best_val_loss: last ? Number(last.best_val_loss.toFixed(8)) : null,
+    eta: last ? fmtDuration(last.eta_seconds) : "—",
     stopped: last ? Boolean(last.stopped) : false,
+    early_stopped: finished ? Boolean(finished.early_stopped) : Boolean(last && last.early_stopped),
+    stop_reason: finished ? finished.stop_reason : (last ? last.stop_reason : null),
     checkpoint: finished ? finished.checkpoint : null,
     onnx: finished ? finished.onnx : null,
     error: data.error || null,
@@ -268,12 +287,16 @@ function renderTrainingLogs(compactData) {
         <span class="detail-val"><strong class="${statusClass}">${statusText}</strong></span>
       </div>
       <div class="detail-row">
-        <span class="detail-label">Active Device</span>
-        <span class="detail-val font-mono">${compactData.device ? compactData.device.toUpperCase() : "N/A"}</span>
-      </div>
-      <div class="detail-row">
         <span class="detail-label">Current Epoch</span>
         <span class="detail-val font-mono">${compactData.epoch || "0/0"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Time Left</span>
+        <span class="detail-val font-mono">${compactData.eta || "—"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Auto Stop</span>
+        <span class="detail-val font-mono">${compactData.early_stopped ? stopReasonLabel(compactData.stop_reason) : "READY"}</span>
       </div>
       <div class="detail-row">
         <span class="detail-label">PyTorch Checkpoint</span>
@@ -286,6 +309,18 @@ function renderTrainingLogs(compactData) {
       ${errorHtml}
     </div>
   `;
+}
+
+function stopReasonLabel(reason) {
+  const labels = {
+    target_val_loss: "TARGET VAL LOSS",
+    target_train_loss: "TARGET TRAIN LOSS",
+    divergence_loss: "DIVERGENCE",
+    plateau: "PLATEAU",
+    overfit_gap: "OVERFIT",
+    aborted: "ABORTED",
+  };
+  return labels[reason] || "TRIGGERED";
 }
 
 function setupTabs() {
@@ -314,7 +349,7 @@ async function init() {
   buildEmotionControls();
   setupButtons();
   setupScaleToggles();
-  updateSliderFill($("styleA"));
+  if ($("styleA")) updateSliderFill($("styleA"));
   setupCollapsibles();
   updateBars();
   updateTable();
@@ -388,8 +423,8 @@ function setupCollapsibles() {
 }
 
 function setupButtons() {
-  $("deviceBadge").addEventListener("click", () => toggleDeviceMenu());
-  $("deviceBadge").addEventListener("keydown", (event) => {
+  on("deviceBadge", "click", () => toggleDeviceMenu());
+  on("deviceBadge", "keydown", (event) => {
     if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
       event.preventDefault();
       toggleDeviceMenu(true);
@@ -412,24 +447,24 @@ function setupButtons() {
       $("deviceBadge").focus();
     }
   });
-  $("styleA").addEventListener("input", () => {
+  on("styleA", "input", () => {
     const value = Number($("styleA").value);
     state.style = [value, 1 - value];
     $("styleAVal").textContent = value.toFixed(2);
     updateSliderFill($("styleA"));
   });
-  $("deltaTime").addEventListener("change", () => {
+  on("deltaTime", "change", () => {
     state.deltaTime = Number($("deltaTime").value);
   });
-  $("stepBtn").addEventListener("click", inferStep);
-  $("resetBtn").addEventListener("click", async () => {
+  on("stepBtn", "click", inferStep);
+  on("resetBtn", "click", async () => {
     state.previous = Array(24).fill(0);
     state.frame = 0;
     state.timeSinceUpdate = 0;
     state.telemetrySmooth = null;
     await inferStep();
   });
-  $("playBtn").addEventListener("click", () => {
+  on("playBtn", "click", () => {
     state.playing = !state.playing;
     $("playBtn").textContent = state.playing ? "Pause" : "Play";
     if (state.playing) {
@@ -439,13 +474,16 @@ function setupButtons() {
       state.playTimer = null;
     }
   });
-  $("startTrainBtn").addEventListener("click", startTraining);
-  $("stopTrainBtn").addEventListener("click", () => api("/api/train/stop", { method: "POST" }));
-  $("clearTrainBtn").addEventListener("click", () => {
-    setJson("trainJson", {}, true);
+  on("startTrainBtn", "click", trainingAction);
+  on("abortTrainBtn", "click", async () => {
+    await api("/api/train/abort", { method: "POST" });
+    await refreshTraining();
+  });
+  on("clearTrainBtn", "click", () => {
+    renderTrainingLogs(null);
     drawLoss([]);
   });
-  $("exportBtn").addEventListener("click", exportOnnx);
+  on("exportBtn", "click", exportOnnx);
 }
 
 function setupScaleToggles() {
@@ -706,9 +744,48 @@ async function startTraining() {
     epochs: Number($("trainEpochs").value),
     batch_size: Number($("trainBatch").value),
     learning_rate: Number($("trainLr").value),
+    target_val_loss: Number($("targetValLoss").value),
+    target_train_loss: Number($("targetTrainLoss").value),
+    early_stopping_min_epochs: Number($("earlyMinEpochs").value),
+    early_stopping_patience: Number($("earlyPatience").value),
+    early_stopping_min_delta: Number($("earlyMinDelta").value),
+    divergence_loss: Number($("divergenceLoss").value),
+    overfit_gap_ratio: Number($("overfitGapRatio").value),
   };
   const data = await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
   renderTrainingLogs(compactTrainingState(data));
+  updateTrainingActionButton(data);
+}
+
+async function trainingAction() {
+  const status = $("trainStatus").textContent.toLowerCase();
+  if (status === "running") {
+    await api("/api/train/stop", { method: "POST" });
+  } else if (status === "paused") {
+    await api("/api/train/resume", { method: "POST" });
+  } else if (status !== "stopping") {
+    await startTraining();
+    await refreshTraining();
+    return;
+  }
+  await refreshTraining();
+}
+
+function updateTrainingActionButton(data) {
+  const button = $("startTrainBtn");
+  const status = data.status || "idle";
+  button.disabled = status === "stopping";
+  button.classList.toggle("danger", status === "running");
+  button.classList.toggle("ghost", status === "paused" || status === "stopping");
+  if (status === "running") {
+    button.textContent = "STOP";
+  } else if (status === "paused") {
+    button.textContent = "CONTINUE";
+  } else if (status === "stopping") {
+    button.textContent = "STOPPING";
+  } else {
+    button.textContent = "START";
+  }
 }
 
 async function refreshTraining() {
@@ -716,7 +793,6 @@ async function refreshTraining() {
   const statusEl = $("trainStatus");
   statusEl.textContent = data.status;
   statusEl.className = `status-${data.status}`;
-  $("trainActualDevice").textContent = data.actual_device;
   const epochs = data.events.filter((event) => event.event === "epoch");
   const started = data.events.find((event) => event.event === "started");
   const total = started ? started.epochs : 0;
@@ -724,7 +800,9 @@ async function refreshTraining() {
   $("trainEpochMetric").textContent = last ? `${last.epoch}/${total}` : `0/${total}`;
   $("trainLossMetric").textContent = last ? last.train_loss.toFixed(6) : "-";
   $("valLossMetric").textContent = last ? last.val_loss.toFixed(6) : "-";
+  $("trainEtaMetric").textContent = last ? fmtDuration(last.eta_seconds) : "—";
   $("trainProgress").value = last && total ? last.epoch / total : 0;
+  updateTrainingActionButton(data);
   drawLoss(epochs);
   renderTrainingLogs(compactTrainingState(data));
 }

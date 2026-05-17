@@ -28,6 +28,13 @@ training:
   num_workers: 0
   log_interval: 10
   seed: 42
+  early_stopping_patience: 12
+  early_stopping_min_delta: 0.00001
+  early_stopping_min_epochs: 10
+  target_val_loss: 0.0004
+  target_train_loss: 0.00025
+  divergence_loss: 0.25
+  overfit_gap_ratio: 4.0
   metrics_path: models/facerig_mlp_training_metrics.json
 
 export:
