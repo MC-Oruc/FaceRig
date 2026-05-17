@@ -52,6 +52,8 @@ training:
   divergence_loss: 0.25
   overfit_gap_ratio: 4.0
   metrics_path: models/facerig_gru_training_metrics.json
+  checkpoint_dir: models/training_checkpoints
+  checkpoint_interval: 20
 
 export:
   checkpoint_path: models/facerig_gru.pt

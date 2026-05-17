@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import threading
 import time
+from typing import Any
 
 import torch
 from torch import nn
@@ -35,6 +38,9 @@ class TrainingRunConfig:
     data_path: Path = Path("data/synthetic/synthetic_face_rig.npz")
     checkpoint_path: Path = Path("models/facerig_gru.pt")
     metrics_path: Path = Path("models/facerig_gru_training_metrics.json")
+    checkpoint_dir: Path = Path("models/training_checkpoints")
+    resume_checkpoint: Path | None = None
+    checkpoint_interval: int = 20
     input_size: int = 35
     hidden_size: int = 64
     output_size: int = 24
@@ -84,11 +90,19 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         args.metrics
         or training_config.get("metrics_path", "models/facerig_gru_training_metrics.json")
     )
+    checkpoint_dir = Path(training_config.get("checkpoint_dir", "models/training_checkpoints"))
 
     return TrainingRunConfig(
         data_path=data_path,
         checkpoint_path=checkpoint_path,
         metrics_path=metrics_path,
+        checkpoint_dir=Path(args.checkpoint_dir or checkpoint_dir),
+        resume_checkpoint=Path(args.resume) if args.resume else None,
+        checkpoint_interval=int(
+            args.checkpoint_interval
+            if args.checkpoint_interval is not None
+            else training_config.get("checkpoint_interval", 20)
+        ),
         input_size=int(model_config.get("input_size", 35)),
         hidden_size=int(model_config.get("hidden_size", 64)),
         output_size=int(model_config.get("output_size", 24)),
@@ -97,22 +111,22 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         warmup_steps=int(model_config.get("warmup_steps", 10)),
         sequence_window=int(training_config.get("sequence_window", 128)),
         sequence_stride=int(training_config.get("sequence_stride", 64)),
-        final_teacher_forcing_ratio=float(training_config.get("final_teacher_forcing_ratio", 0.25)),
+        final_teacher_forcing_ratio=float(training_config.get("final_teacher_forcing_ratio", 0.40)),
         warmup_loss_steps=int(training_config.get("warmup_loss_steps", 4)),
-        epochs=int(args.epochs or training_config.get("epochs", 50)),
+        epochs=int(args.epochs or training_config.get("epochs", 400)),
         batch_size=int(args.batch_size or training_config.get("batch_size", 256)),
-        learning_rate=float(args.lr or training_config.get("learning_rate", 0.001)),
+        learning_rate=float(args.lr or training_config.get("learning_rate", 0.0005)),
         weight_decay=float(training_config.get("weight_decay", 0.0001)),
         validation_split=float(training_config.get("validation_split", 0.1)),
         device=str(args.device or training_config.get("device", "auto")),
         num_workers=int(training_config.get("num_workers", 0)),
-        log_interval=int(training_config.get("log_interval", 10)),
+        log_interval=int(training_config.get("log_interval", 20)),
         seed=int(training_config.get("seed", 42)),
-        early_stopping_patience=int(training_config.get("early_stopping_patience", 12)),
+        early_stopping_patience=int(training_config.get("early_stopping_patience", 30)),
         early_stopping_min_delta=float(training_config.get("early_stopping_min_delta", 0.00001)),
-        early_stopping_min_epochs=int(training_config.get("early_stopping_min_epochs", 10)),
-        target_val_loss=float(training_config.get("target_val_loss", 0.0004)),
-        target_train_loss=float(training_config.get("target_train_loss", 0.00025)),
+        early_stopping_min_epochs=int(training_config.get("early_stopping_min_epochs", 40)),
+        target_val_loss=float(training_config.get("target_val_loss", 0.002)),
+        target_train_loss=float(training_config.get("target_train_loss", 0.0006)),
         divergence_loss=float(training_config.get("divergence_loss", 0.25)),
         overfit_gap_ratio=float(training_config.get("overfit_gap_ratio", 4.0)),
     )
@@ -140,6 +154,9 @@ def train_model(
         config.sequence_window,
         config.sequence_stride,
     )
+    run_metadata = _run_metadata(config, bundle.metadata)
+    run_signature = _run_signature(run_metadata)
+    run_id = _new_run_id(run_signature)
     train_indices, val_indices = split_indices(len(bundle.dataset), config.validation_split, config.seed)
     loader_generator = torch.Generator().manual_seed(config.seed)
 
@@ -176,11 +193,32 @@ def train_model(
     best_val_loss = float("inf")
     early_stop_best_val_loss = float("inf")
     best_state: dict[str, torch.Tensor] | None = None
+    start_epoch = 1
     stopped = False
     early_stopped = False
     stop_reason: str | None = None
     stale_epochs = 0
     run_started_at = time.perf_counter()
+
+    if config.resume_checkpoint is not None:
+        resume_state = _load_resume_checkpoint(config.resume_checkpoint, run_signature, device)
+        model.load_state_dict(resume_state["model_state_dict"])
+        optimizer.load_state_dict(resume_state["optimizer_state_dict"])
+        _move_optimizer_to_device(optimizer, device)
+        training_state = resume_state["training_state"]
+        history = list(training_state.get("history", []))
+        best_val_loss = float(training_state.get("best_val_loss", float("inf")))
+        early_stop_best_val_loss = float(
+            training_state.get("early_stop_best_val_loss", best_val_loss)
+        )
+        best_state = training_state.get("best_state_dict")
+        stale_epochs = int(training_state.get("stale_epochs", 0))
+        start_epoch = int(resume_state["epoch"]) + 1
+        run_id = str(resume_state["run_id"])
+        if start_epoch > config.epochs:
+            raise ValueError(
+                f"Resume checkpoint is at epoch {start_epoch - 1}, but requested epochs is {config.epochs}"
+            )
 
     if progress_callback is not None:
         progress_callback(
@@ -188,12 +226,20 @@ def train_model(
                 "event": "started",
                 "device": str(device),
                 "epochs": config.epochs,
+                "start_epoch": start_epoch,
+                "run_id": run_id,
+                "run_signature": run_signature,
+                "checkpoint_dir": str(config.checkpoint_dir),
+                "checkpoint_interval": config.checkpoint_interval,
+                "resume_checkpoint": str(config.resume_checkpoint) if config.resume_checkpoint else None,
                 "train_size": len(train_indices),
                 "validation_size": len(val_indices),
             }
         )
 
-    for epoch in range(1, config.epochs + 1):
+    last_training_checkpoint: str | None = None
+
+    for epoch in range(start_epoch, config.epochs + 1):
         if _wait_if_paused(pause_event, stop_event):
             stopped = True
             stop_reason = "aborted"
@@ -255,6 +301,34 @@ def train_model(
         if progress_callback is not None:
             progress_callback({"event": "epoch", **row})
 
+        if _should_save_training_checkpoint(epoch, config):
+            last_training_checkpoint = _save_training_checkpoint(
+                config,
+                model,
+                optimizer,
+                epoch,
+                run_id,
+                run_signature,
+                run_metadata,
+                history,
+                best_val_loss,
+                early_stop_best_val_loss,
+                best_state,
+                stale_epochs,
+                row,
+            )
+            if progress_callback is not None:
+                progress_callback(
+                    {
+                        "event": "checkpoint",
+                        "epoch": epoch,
+                        "path": last_training_checkpoint,
+                        "run_id": run_id,
+                        "val_loss": val_loss,
+                        "best_val_loss": best_val_loss,
+                    }
+                )
+
         if stopped:
             break
         stop_reason = _automatic_stop_reason(epoch, train_loss, val_loss, stale_epochs, config)
@@ -266,6 +340,35 @@ def train_model(
                 progress_callback({"event": "auto_stopped", **history[-1]})
             break
 
+    if history:
+        last_row = history[-1]
+        last_training_checkpoint = _save_training_checkpoint(
+            config,
+            model,
+            optimizer,
+            int(last_row["epoch"]),
+            run_id,
+            run_signature,
+            run_metadata,
+            history,
+            best_val_loss,
+            early_stop_best_val_loss,
+            best_state,
+            stale_epochs,
+            last_row,
+        )
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "event": "checkpoint",
+                    "epoch": int(last_row["epoch"]),
+                    "path": last_training_checkpoint,
+                    "run_id": run_id,
+                    "val_loss": last_row["val_loss"],
+                    "best_val_loss": best_val_loss,
+                }
+            )
+
     if best_state is not None:
         model.load_state_dict(best_state)
 
@@ -274,6 +377,11 @@ def train_model(
             "data_path": str(config.data_path),
             "device": str(device),
             "training_config": _serializable_config(config),
+            "run_id": run_id,
+            "run_signature": run_signature,
+            "checkpoint_dir": str(config.checkpoint_dir),
+            "resume_checkpoint": str(config.resume_checkpoint) if config.resume_checkpoint else None,
+            "last_training_checkpoint": last_training_checkpoint,
             "epochs": config.epochs,
             "completed_epochs": 0,
             "train_size": len(train_indices),
@@ -293,6 +401,11 @@ def train_model(
             "data_path": str(config.data_path),
             "device": str(device),
             "training_config": _serializable_config(config),
+            "run_id": run_id,
+            "run_signature": run_signature,
+            "checkpoint_dir": str(config.checkpoint_dir),
+            "resume_checkpoint": str(config.resume_checkpoint) if config.resume_checkpoint else None,
+            "last_training_checkpoint": last_training_checkpoint,
             "epochs": config.epochs,
             "completed_epochs": len(history),
             "train_size": len(train_indices),
@@ -308,6 +421,8 @@ def train_model(
             "history": history,
         }
     checkpoint = {
+        "run_id": run_id,
+        "run_signature": run_signature,
         "model_state_dict": model.cpu().state_dict(),
         "model_config": model.config_dict(),
         "training_config": _serializable_config(config),
@@ -545,6 +660,221 @@ def _components_from_row(prefix: str, row: dict) -> dict[str, float]:
     }
 
 
+def _run_metadata(config: TrainingRunConfig, dataset_metadata: dict) -> dict:
+    dataset_path = Path(config.data_path).resolve()
+    stat = dataset_path.stat()
+    return {
+        "dataset": {
+            "path": str(dataset_path),
+            "size_bytes": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+            "window_count": dataset_metadata.get("window_count"),
+            "sequence_count": dataset_metadata.get("sequence_count"),
+            "sequence_window": config.sequence_window,
+            "sequence_stride": config.sequence_stride,
+        },
+        "model": {
+            "input_size": config.input_size,
+            "hidden_size": config.hidden_size,
+            "output_size": config.output_size,
+            "max_step": config.max_step,
+            "reference_dt": config.reference_dt,
+            "warmup_steps": config.warmup_steps,
+            "input_layout": DEFAULT_INPUT_LAYOUT,
+        },
+        "training": {
+            "batch_size": config.batch_size,
+            "learning_rate": config.learning_rate,
+            "weight_decay": config.weight_decay,
+            "validation_split": config.validation_split,
+            "seed": config.seed,
+            "final_teacher_forcing_ratio": config.final_teacher_forcing_ratio,
+            "warmup_loss_steps": config.warmup_loss_steps,
+            "target_val_loss": config.target_val_loss,
+            "target_train_loss": config.target_train_loss,
+            "divergence_loss": config.divergence_loss,
+            "overfit_gap_ratio": config.overfit_gap_ratio,
+            "early_stopping_patience": config.early_stopping_patience,
+            "early_stopping_min_delta": config.early_stopping_min_delta,
+            "early_stopping_min_epochs": config.early_stopping_min_epochs,
+        },
+    }
+
+
+def _run_signature(metadata: dict) -> str:
+    payload = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _new_run_id(signature: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return f"run_{stamp}_{signature[:10]}"
+
+
+def _should_save_training_checkpoint(epoch: int, config: TrainingRunConfig) -> bool:
+    return config.checkpoint_interval > 0 and epoch % config.checkpoint_interval == 0
+
+
+def _save_training_checkpoint(
+    config: TrainingRunConfig,
+    model: FaceRigGRU,
+    optimizer: torch.optim.Optimizer,
+    epoch: int,
+    run_id: str,
+    run_signature: str,
+    run_metadata: dict,
+    history: list[dict],
+    best_val_loss: float,
+    early_stop_best_val_loss: float,
+    best_state: dict[str, torch.Tensor] | None,
+    stale_epochs: int,
+    row: dict,
+) -> str:
+    checkpoint_path = config.checkpoint_dir / run_id / f"epoch_{epoch:04d}.pt"
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "checkpoint_kind": "training_resume",
+        "epoch": epoch,
+        "run_id": run_id,
+        "run_signature": run_signature,
+        "run_metadata": run_metadata,
+        "model_state_dict": _state_dict_cpu(model.state_dict()),
+        "optimizer_state_dict": _optimizer_state_cpu(optimizer.state_dict()),
+        "training_state": {
+            "history": list(history),
+            "best_val_loss": best_val_loss,
+            "early_stop_best_val_loss": early_stop_best_val_loss,
+            "best_state_dict": _state_dict_cpu(best_state) if best_state is not None else None,
+            "stale_epochs": stale_epochs,
+        },
+        "model_config": model.config_dict(),
+        "training_config": _serializable_config(config),
+        "emotion_names": EMOTION_NAMES,
+        "blendshape_names": BLENDSHAPE_NAMES,
+    }
+    torch.save(payload, checkpoint_path)
+    _update_checkpoint_manifest(
+        config.checkpoint_dir,
+        {
+            "path": str(checkpoint_path.resolve()),
+            "run_id": run_id,
+            "run_signature": run_signature,
+            "epoch": epoch,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "train_loss": row.get("train_loss"),
+            "val_loss": row.get("val_loss"),
+            "best_val_loss": row.get("best_val_loss"),
+            "teacher_forcing_ratio": row.get("teacher_forcing_ratio"),
+            "dataset": run_metadata["dataset"],
+            "model": run_metadata["model"],
+            "training": run_metadata["training"],
+        },
+    )
+    return str(checkpoint_path)
+
+
+def _load_resume_checkpoint(
+    checkpoint_path: Path,
+    expected_signature: str,
+    device: torch.device,
+) -> dict:
+    path = Path(checkpoint_path)
+    if not path.exists():
+        raise FileNotFoundError(f"Resume checkpoint not found: {path}")
+    checkpoint = torch.load(path, map_location=device, weights_only=False)
+    if checkpoint.get("checkpoint_kind") != "training_resume":
+        raise ValueError("Selected checkpoint is not a resumable training checkpoint")
+    actual_signature = str(checkpoint.get("run_signature", ""))
+    if actual_signature != expected_signature:
+        raise ValueError(
+            "Resume checkpoint does not match current dataset/model/training settings. "
+            f"checkpoint={actual_signature[:10]} current={expected_signature[:10]}"
+        )
+    required = {"model_state_dict", "optimizer_state_dict", "training_state", "epoch", "run_id"}
+    missing = [key for key in required if key not in checkpoint]
+    if missing:
+        raise ValueError(f"Resume checkpoint is missing fields: {', '.join(missing)}")
+    return checkpoint
+
+
+def _state_dict_cpu(state: dict[str, torch.Tensor] | None) -> dict[str, torch.Tensor] | None:
+    if state is None:
+        return None
+    return {
+        name: tensor.detach().cpu().clone() if torch.is_tensor(tensor) else tensor
+        for name, tensor in state.items()
+    }
+
+
+def _optimizer_state_cpu(state: dict) -> dict:
+    return _move_nested_tensors(state, torch.device("cpu"))
+
+
+def _move_optimizer_to_device(optimizer: torch.optim.Optimizer, device: torch.device) -> None:
+    optimizer.state = _move_nested_tensors(optimizer.state, device)
+
+
+def _move_nested_tensors(value: Any, device: torch.device) -> Any:
+    if torch.is_tensor(value):
+        return value.detach().to(device)
+    if isinstance(value, dict):
+        return {key: _move_nested_tensors(item, device) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_move_nested_tensors(item, device) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_move_nested_tensors(item, device) for item in value)
+    return value
+
+
+def _manifest_path(checkpoint_dir: Path) -> Path:
+    return checkpoint_dir / "manifest.json"
+
+
+def _update_checkpoint_manifest(checkpoint_dir: Path, entry: dict) -> None:
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = _manifest_path(checkpoint_dir)
+    entries: list[dict] = []
+    if manifest_path.exists():
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            entries = list(data.get("entries", []))
+        except (json.JSONDecodeError, OSError):
+            entries = []
+    entry_path = str(Path(entry["path"]).resolve())
+    entries = [item for item in entries if str(Path(item.get("path", "")).resolve()) != entry_path]
+    entries.append(entry)
+    entries.sort(key=lambda item: (str(item.get("run_id", "")), int(item.get("epoch", 0))))
+    manifest_path.write_text(
+        json.dumps({"version": 1, "entries": entries}, indent=2),
+        encoding="utf-8",
+    )
+
+
+def list_training_checkpoints(checkpoint_dir: str | Path) -> dict:
+    directory = Path(checkpoint_dir)
+    manifest_path = _manifest_path(directory)
+    entries: list[dict] = []
+    if manifest_path.exists():
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            entries = list(data.get("entries", []))
+        except (json.JSONDecodeError, OSError):
+            entries = []
+    existing: list[dict] = []
+    for entry in entries:
+        path = Path(str(entry.get("path", "")))
+        if path.exists():
+            item = dict(entry)
+            item["path"] = str(path)
+            existing.append(item)
+    existing.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    return {
+        "checkpoint_dir": str(directory),
+        "manifest": str(manifest_path),
+        "entries": existing,
+    }
+
+
 def _previous_face_slice(model: FaceRigGRU) -> slice:
     start = int(model.input_layout["previous_face_start"])
     size = int(model.input_layout["previous_face_size"])
@@ -617,6 +947,9 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--data", default=None)
     parser.add_argument("--checkpoint", default=None)
     parser.add_argument("--metrics", default=None)
+    parser.add_argument("--checkpoint-dir", default=None)
+    parser.add_argument("--checkpoint-interval", type=int, default=None)
+    parser.add_argument("--resume", default=None)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--lr", type=float, default=None)

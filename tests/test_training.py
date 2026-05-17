@@ -20,7 +20,7 @@ from facerig.synthetic.dataset import SyntheticGenerationConfig, generate_datase
 from facerig.training.data import load_npz_dataset, load_sequence_npz_dataset
 from facerig.training.evaluate import evaluate_training
 from facerig.training.export_onnx import export_onnx
-from facerig.training.train import TrainingRunConfig, train_model
+from facerig.training.train import TrainingRunConfig, list_training_checkpoints, train_model
 
 
 class TrainingTests(unittest.TestCase):
@@ -94,6 +94,7 @@ class TrainingTests(unittest.TestCase):
                     data_path=data_path,
                     checkpoint_path=checkpoint_path,
                     metrics_path=metrics_path,
+                    checkpoint_dir=root / "checkpoints",
                     epochs=2,
                     batch_size=4,
                     device="cpu",
@@ -149,6 +150,7 @@ class TrainingTests(unittest.TestCase):
                     data_path=data_path,
                     checkpoint_path=checkpoint_path,
                     metrics_path=metrics_path,
+                    checkpoint_dir=root / "checkpoints",
                     epochs=5,
                     batch_size=4,
                     device="cpu",
@@ -221,3 +223,62 @@ class TrainingTests(unittest.TestCase):
         labels = {item.label for item in diagnosis.diagnoses}
         self.assertEqual(diagnosis.overall_status, "warning")
         self.assertIn("aborted_run", labels)
+
+    def test_training_checkpoint_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_path = root / "synthetic.npz"
+            metadata_path = root / "synthetic_metadata.json"
+            checkpoint_path = root / "facerig_gru.pt"
+            metrics_path = root / "metrics.json"
+            checkpoint_dir = root / "training_checkpoints"
+
+            synthetic_config = SyntheticGenerationConfig(
+                frame_count=192,
+                seed=41,
+                sequence_min_frames=96,
+                sequence_max_frames=96,
+            )
+            synthetic_dataset = generate_dataset(synthetic_config)
+            save_dataset(synthetic_dataset, data_path, metadata_path, synthetic_config)
+
+            first = train_model(
+                TrainingRunConfig(
+                    data_path=data_path,
+                    checkpoint_path=checkpoint_path,
+                    metrics_path=metrics_path,
+                    checkpoint_dir=checkpoint_dir,
+                    checkpoint_interval=1,
+                    epochs=2,
+                    batch_size=4,
+                    device="cpu",
+                    log_interval=1,
+                    sequence_window=32,
+                    sequence_stride=16,
+                )
+            )
+            entries = list_training_checkpoints(checkpoint_dir)["entries"]
+            resume_path = next(item["path"] for item in entries if item["epoch"] == 2)
+
+            resumed = train_model(
+                TrainingRunConfig(
+                    data_path=data_path,
+                    checkpoint_path=checkpoint_path,
+                    metrics_path=metrics_path,
+                    checkpoint_dir=checkpoint_dir,
+                    checkpoint_interval=1,
+                    resume_checkpoint=Path(resume_path),
+                    epochs=3,
+                    batch_size=4,
+                    device="cpu",
+                    log_interval=1,
+                    sequence_window=32,
+                    sequence_stride=16,
+                )
+            )
+
+        self.assertEqual(first["completed_epochs"], 2)
+        self.assertEqual(resumed["completed_epochs"], 3)
+        self.assertEqual(resumed["history"][0]["epoch"], 1)
+        self.assertEqual(resumed["history"][-1]["epoch"], 3)
+        self.assertEqual(resumed["resume_checkpoint"], resume_path)

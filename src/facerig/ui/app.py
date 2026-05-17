@@ -55,6 +55,8 @@ class TrainingRequest(BaseModel):
     epochs: int = 400
     batch_size: int = 256
     learning_rate: float = 0.0005
+    checkpoint_interval: int | None = None
+    resume_checkpoint: str | None = None
     early_stopping_patience: int | None = None
     early_stopping_min_delta: float | None = None
     early_stopping_min_epochs: int | None = None
@@ -382,6 +384,14 @@ def metrics() -> dict:
     return data
 
 
+@app.get("/api/train/checkpoints")
+def train_checkpoints() -> dict:
+    from facerig.training.train import list_training_checkpoints
+
+    paths = _paths_from_config(_load_config())
+    return list_training_checkpoints(paths["checkpoint_dir"])
+
+
 @app.get("/api/diagnosis")
 def diagnosis() -> dict:
     with training_job.lock:
@@ -421,11 +431,11 @@ def diagnosis() -> dict:
 
     training_config = saved.get("training_config") or _load_config().get("training", {})
     config_dict = {
-        "target_val_loss": float(training_config.get("target_val_loss", 0.0004)),
-        "target_train_loss": float(training_config.get("target_train_loss", 0.00025)),
+        "target_val_loss": float(training_config.get("target_val_loss", 0.002)),
+        "target_train_loss": float(training_config.get("target_train_loss", 0.0006)),
         "divergence_loss": float(training_config.get("divergence_loss", 0.25)),
         "overfit_gap_ratio": float(training_config.get("overfit_gap_ratio", 4.0)),
-        "early_stopping_patience": int(training_config.get("early_stopping_patience", 12)),
+        "early_stopping_patience": int(training_config.get("early_stopping_patience", 30)),
         "epochs": saved.get("epochs"),
         "completed_epochs": saved.get("completed_epochs"),
         "stopped": saved.get("stopped"),
@@ -459,6 +469,13 @@ def train_start(request: TrainingRequest) -> dict:
         data_path=paths["data"],
         checkpoint_path=paths["checkpoint"],
         metrics_path=paths["metrics"],
+        checkpoint_dir=paths["checkpoint_dir"],
+        resume_checkpoint=Path(request.resume_checkpoint) if request.resume_checkpoint else None,
+        checkpoint_interval=int(
+            request.checkpoint_interval
+            if request.checkpoint_interval is not None
+            else training_config.get("checkpoint_interval", 20)
+        ),
         input_size=int(model_config.get("input_size", 35)),
         hidden_size=int(model_config.get("hidden_size", 64)),
         output_size=int(model_config.get("output_size", 24)),
@@ -468,7 +485,7 @@ def train_start(request: TrainingRequest) -> dict:
         sequence_window=int(training_config.get("sequence_window", 128)),
         sequence_stride=int(training_config.get("sequence_stride", 64)),
         final_teacher_forcing_ratio=float(
-            training_config.get("final_teacher_forcing_ratio", 0.25)
+            training_config.get("final_teacher_forcing_ratio", 0.40)
         ),
         warmup_loss_steps=int(training_config.get("warmup_loss_steps", 4)),
         epochs=int(request.epochs),
@@ -478,12 +495,12 @@ def train_start(request: TrainingRequest) -> dict:
         validation_split=float(training_config.get("validation_split", 0.1)),
         device=device_mode,
         num_workers=int(training_config.get("num_workers", 0)),
-        log_interval=int(training_config.get("log_interval", 10)),
+        log_interval=int(training_config.get("log_interval", 20)),
         seed=int(training_config.get("seed", 42)),
         early_stopping_patience=int(
             request.early_stopping_patience
             if request.early_stopping_patience is not None
-            else training_config.get("early_stopping_patience", 12)
+            else training_config.get("early_stopping_patience", 30)
         ),
         early_stopping_min_delta=float(
             request.early_stopping_min_delta
@@ -493,17 +510,17 @@ def train_start(request: TrainingRequest) -> dict:
         early_stopping_min_epochs=int(
             request.early_stopping_min_epochs
             if request.early_stopping_min_epochs is not None
-            else training_config.get("early_stopping_min_epochs", 10)
+            else training_config.get("early_stopping_min_epochs", 40)
         ),
         target_val_loss=float(
             request.target_val_loss
             if request.target_val_loss is not None
-            else training_config.get("target_val_loss", 0.0004)
+            else training_config.get("target_val_loss", 0.002)
         ),
         target_train_loss=float(
             request.target_train_loss
             if request.target_train_loss is not None
-            else training_config.get("target_train_loss", 0.00025)
+            else training_config.get("target_train_loss", 0.0006)
         ),
         divergence_loss=float(
             request.divergence_loss
@@ -663,6 +680,9 @@ def _paths_from_config(config: dict) -> dict[str, Path]:
         "onnx": _project_path(export_config.get("onnx_path", "models/facerig_gru.onnx")),
         "metrics": _project_path(
             training_config.get("metrics_path", "models/facerig_gru_training_metrics.json")
+        ),
+        "checkpoint_dir": _project_path(
+            training_config.get("checkpoint_dir", "models/training_checkpoints")
         ),
     }
 

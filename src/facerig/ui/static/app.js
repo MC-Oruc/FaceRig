@@ -21,6 +21,7 @@ const state = {
   metricsChart: null,
   chartScale: "logarithmic",
   telemetrySmooth: null,
+  checkpoints: [],
   pendingInfer: false,
   inferSocket: null,
   inferSocketPromise: null,
@@ -277,6 +278,7 @@ async function chooseDevice(next) {
 function compactTrainingState(data) {
   const events = data.events || [];
   const epochs = events.filter((event) => event.event === "epoch");
+  const checkpoints = events.filter((event) => event.event === "checkpoint");
   const started = events.find((event) => event.event === "started");
   const finished = events.find((event) => event.event === "finished");
   const last = epochs[epochs.length - 1];
@@ -294,6 +296,9 @@ function compactTrainingState(data) {
     early_stopped: finished ? Boolean(finished.early_stopped) : Boolean(last && last.early_stopped),
     stop_reason: finished ? finished.stop_reason : (last ? last.stop_reason : null),
     checkpoint: finished ? finished.checkpoint : null,
+    training_checkpoint: checkpoints.length ? checkpoints[checkpoints.length - 1].path : null,
+    run_id: started ? started.run_id : null,
+    resume_checkpoint: started ? started.resume_checkpoint : null,
     onnx: finished ? finished.onnx : null,
     error: data.error || null,
   };
@@ -322,6 +327,8 @@ function renderTrainingLogs(compactData) {
   }
 
   const cpName = compactData.checkpoint ? compactData.checkpoint.split(/[\\/]/).pop() : "—";
+  const trainingCpName = compactData.training_checkpoint ? compactData.training_checkpoint.split(/[\\/]/).pop() : "—";
+  const resumeCpName = compactData.resume_checkpoint ? compactData.resume_checkpoint.split(/[\\/]/).pop() : "New run";
   const onnxName = compactData.onnx ? compactData.onnx.split(/[\\/]/).pop() : "—";
 
   container.innerHTML = `
@@ -341,6 +348,18 @@ function renderTrainingLogs(compactData) {
       <div class="detail-row">
         <span class="detail-label">Auto Stop</span>
         <span class="detail-val font-mono">${compactData.early_stopped ? stopReasonLabel(compactData.stop_reason) : "READY"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Run ID</span>
+        <span class="detail-val font-mono">${compactData.run_id || "—"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Resume From</span>
+        <span class="detail-val font-mono text-cyan" title="${compactData.resume_checkpoint || ''}">${resumeCpName}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Training Checkpoint</span>
+        <span class="detail-val font-mono text-amber" title="${compactData.training_checkpoint || ''}">${trainingCpName}</span>
       </div>
       <div class="detail-row">
         <span class="detail-label">PyTorch Checkpoint</span>
@@ -377,6 +396,7 @@ function setupTabs() {
       if (button.dataset.tab === "metrics") loadMetrics();
       if (button.dataset.tab === "training") {
         loadData();
+        loadCheckpoints();
       }
     });
   });
@@ -395,6 +415,7 @@ async function init() {
   setupScaleToggles();
   if ($("styleA")) updateSliderFill($("styleA"));
   setupCollapsibles();
+  loadCheckpoints();
   updateBars();
   updateTable();
   setTimeout(async () => {
@@ -537,6 +558,7 @@ function setupButtons() {
   on("clearTrainBtn", "click", async () => {
     await api("/api/train/clear", { method: "POST" });
   });
+  on("refreshCheckpointsBtn", "click", loadCheckpoints);
   on("exportBtn", "click", exportOnnx);
   document.addEventListener("visibilitychange", () => {
     if (!state.playing) return;
@@ -852,11 +874,42 @@ function renderDatasetDetails(data) {
   `;
 }
 
+async function loadCheckpoints() {
+  const select = $("resumeCheckpoint");
+  if (!select) return;
+  const previousValue = select.value;
+  try {
+    const data = await api("/api/train/checkpoints");
+    state.checkpoints = data.entries || [];
+    const options = [`<option value="">New run</option>`].concat(
+      state.checkpoints.map((entry) => {
+        const epoch = Number(entry.epoch || 0);
+        const val = Number(entry.val_loss);
+        const best = Number(entry.best_val_loss);
+        const runId = String(entry.run_id || "run");
+        const signature = String(entry.run_signature || "").slice(0, 10);
+        const valText = Number.isFinite(val) ? val.toExponential(3) : "-";
+        const bestText = Number.isFinite(best) ? best.toExponential(3) : "-";
+        const label = `${runId} | E${epoch} | val ${valText} | best ${bestText} | ${signature}`;
+        return `<option value="${escapeHtml(entry.path)}">${escapeHtml(label)}</option>`;
+      }),
+    );
+    select.innerHTML = options.join("");
+    if (previousValue && state.checkpoints.some((entry) => entry.path === previousValue)) {
+      select.value = previousValue;
+    }
+  } catch {
+    select.innerHTML = `<option value="">Checkpoint list failed</option>`;
+  }
+}
+
 async function startTraining() {
   const payload = {
     epochs: Number($("trainEpochs").value),
     batch_size: Number($("trainBatch").value),
     learning_rate: Number($("trainLr").value),
+    checkpoint_interval: Number($("checkpointInterval").value),
+    resume_checkpoint: $("resumeCheckpoint").value || null,
     target_val_loss: Number($("targetValLoss").value),
     target_train_loss: Number($("targetTrainLoss").value),
     early_stopping_min_epochs: Number($("earlyMinEpochs").value),

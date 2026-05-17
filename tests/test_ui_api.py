@@ -38,7 +38,10 @@ class UIApiTests(unittest.TestCase):
                         "output_path": str(self.root / "missing_data.npz"),
                         "metadata_path": str(self.root / "missing_metadata.json"),
                     },
-                    "training": {"metrics_path": str(self.root / "missing_metrics.json")},
+                    "training": {
+                        "metrics_path": str(self.root / "missing_metrics.json"),
+                        "checkpoint_dir": str(self.root / "training_checkpoints"),
+                    },
                     "export": {
                         "checkpoint_path": str(self.checkpoint_path),
                         "onnx_path": str(self.root / "facerig_gru.onnx"),
@@ -115,6 +118,14 @@ class UIApiTests(unittest.TestCase):
         self.assertIn("overall_status", payload)
         self.assertIn("diagnoses", payload)
         self.assertIn("metrics", payload)
+
+    def test_training_checkpoints_endpoint(self) -> None:
+        response = self.client.get("/api/train/checkpoints")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIn("checkpoint_dir", payload)
+        self.assertIn("entries", payload)
 
     def test_benchmark_endpoint(self) -> None:
         response = self.client.post("/api/benchmark", json={"iterations": 3, "warmup": 1})
