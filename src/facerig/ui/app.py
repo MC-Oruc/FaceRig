@@ -66,6 +66,11 @@ class DeviceRequest(BaseModel):
     device: str
 
 
+class BenchmarkRequest(BaseModel):
+    iterations: int = Field(default=1000, ge=1, le=10000)
+    warmup: int = Field(default=50, ge=0, le=1000)
+
+
 class ExportRequest(BaseModel):
     opset_version: int | None = None
 
