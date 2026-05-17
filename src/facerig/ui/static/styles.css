@@ -574,33 +574,56 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 }
 
 #frameInfo {
+  margin-top: 12px;
+  width: 100%;
+}
+
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px 16px;
+  background: rgba(15, 23, 42, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 1024px) {
+  .telemetry-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .telemetry-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.telemetry-cell {
   display: flex;
-  gap: 8px;
+  justify-content: space-between;
   align-items: center;
-  margin-top: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  padding-bottom: 3px;
 }
 
-.telemetry-pill {
-  display: inline-flex;
-  align-items: center;
-  background: rgba(15, 23, 42, 0.45);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 3px 8px;
-  font-size: 0.6875rem;
-}
-
-.telemetry-pill .label {
+.telemetry-cell .label {
   color: var(--text-muted);
   font-weight: 600;
   letter-spacing: 0.04em;
-  margin-right: 6px;
   font-size: 0.625rem;
+  text-transform: uppercase;
 }
 
-.telemetry-pill .value {
+.telemetry-cell .value {
   color: var(--accent-cyan);
   font-weight: 700;
+  font-size: 0.75rem;
+  text-align: right;
+  min-width: 55px; /* Prevent label shifts when number widths change */
 }
 
 .muted {

@@ -35,8 +35,14 @@ from facerig.ui.inference import (
     run_inference,
 )
 
+import psutil
+import torch
+
 CONFIG_PATH = ROOT / "configs" / "train_config.yaml"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+_PROCESS = psutil.Process()
+_PROCESS.cpu_percent(interval=None)
 
 
 class InferenceRequest(BaseModel):
@@ -104,7 +110,7 @@ def status() -> dict:
 @app.post("/api/infer")
 def infer(request: InferenceRequest) -> dict:
     import time
-    start_time = time.perf_counter()
+    start_step = time.perf_counter()
     
     paths = _paths_from_config(_load_config())
     load_result = load_checkpoint_model(paths["checkpoint"])
@@ -118,14 +124,83 @@ def infer(request: InferenceRequest) -> dict:
         request.time_since_last_emotion_update,
         np.asarray(request.style_values, dtype=np.float32),
     )
-    output = run_inference(load_result.model, input_vector)
     
-    latency_ms = (time.perf_counter() - start_time) * 1000.0
+    start_model = time.perf_counter()
+    output = run_inference(load_result.model, input_vector)
+    model_time = time.perf_counter() - start_model
+    step_time = time.perf_counter() - start_step
+    
+    # Process CPU and memory metrics
+    try:
+        proc_cpu = _PROCESS.cpu_percent(interval=None)
+        num_cores = psutil.cpu_count() or 1
+        
+        # Convert process CPU to standard system CPU percentage (0-100% scale)
+        proc_cpu_sys = proc_cpu / num_cores
+        
+        model_ratio = model_time / max(1e-6, step_time)
+        model_cpu = proc_cpu_sys * model_ratio
+        code_cpu = max(0.0, proc_cpu_sys - model_cpu)
+        
+        proc_ram_mb = _PROCESS.memory_info().rss / (1024 * 1024)
+    except Exception:
+        proc_cpu_sys = 0.0
+        model_cpu = 0.0
+        code_cpu = 0.0
+        proc_ram_mb = 0.0
+
+    # Device metrics & Model specific memory footprint
+    device_type = "cpu"
+    model_mem_mb = 0.0
+    gpu_metrics = None
+    
+    try:
+        # Calculate model weight size in bytes
+        model_weights_bytes = sum(p.numel() * p.element_size() for p in load_result.model.parameters())
+        model_weights_bytes += sum(b.numel() * b.element_size() for b in load_result.model.buffers())
+        model_mem_mb = model_weights_bytes / (1024 * 1024)
+        
+        is_cuda = next(load_result.model.parameters()).is_cuda
+        if is_cuda:
+            device_type = "cuda"
+            # On GPU, use active GPU allocated memory
+            model_mem_mb = torch.cuda.memory_allocated() / (1024 * 1024)
+            model_gpu_reserved_mb = torch.cuda.memory_reserved() / (1024 * 1024)
+            
+            # System-wide GPU VRAM tracking
+            free_vram, total_vram = torch.cuda.mem_get_info()
+            used_vram_mb = (total_vram - free_vram) / (1024 * 1024)
+            total_vram_mb = total_vram / (1024 * 1024)
+            vram_pct = (used_vram_mb / total_vram_mb) * 100
+            
+            gpu_metrics = {
+                "model_allocated_mb": round(model_mem_mb, 2),
+                "model_reserved_mb": round(model_gpu_reserved_mb, 2),
+                "system_used_mb": round(used_vram_mb, 1),
+                "system_total_mb": round(total_vram_mb, 1),
+                "system_pct": round(vram_pct, 1)
+            }
+    except Exception:
+        pass
+
     return {
         "blendshape_values": output.tolist(),
         "blendshape_rows": blendshape_rows(output),
         "model_message": load_result.message,
-        "latency_ms": round(latency_ms, 3),
+        "latency_ms": round(step_time * 1000.0, 3),
+        "telemetry": {
+            "device": device_type,
+            "cpu": {
+                "total_pct": round(proc_cpu_sys, 2),
+                "model_pct": round(model_cpu, 3),
+                "code_pct": round(code_cpu, 3)
+            },
+            "memory": {
+                "program_ram_mb": round(proc_ram_mb, 2),
+                "model_ram_mb": round(model_mem_mb, 5)
+            },
+            "gpu": gpu_metrics
+        }
     }
 
 

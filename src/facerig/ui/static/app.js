@@ -14,6 +14,7 @@ const state = {
   lossChart: null,
   metricsChart: null,
   chartScale: "logarithmic",
+  telemetrySmooth: null,
 };
 
 async function api(path, options = {}) {
@@ -298,35 +299,152 @@ async function inferStep() {
     state.frame += 1;
     state.timeSinceUpdate = Math.min(state.timeSinceUpdate + state.deltaTime, 5.0);
     $("modelMessage").textContent = result.model_message || "";
-    const fpsVal = (1 / Math.max(0.001, state.deltaTime)).toFixed(0);
+    const fpsVal = 1 / Math.max(0.001, state.deltaTime);
     const modelLatency = result.latency_ms || 0;
-    $("frameInfo").innerHTML = `
-      <span class="telemetry-pill">
-        <span class="label">FRAME</span>
+    
+    // EMA Smooth helper to prevent flickering
+    const smooth = (key, newVal, alpha = 0.12) => {
+      if (!state.telemetrySmooth) {
+        state.telemetrySmooth = {};
+      }
+      if (state.telemetrySmooth[key] === undefined || state.frame <= 1) {
+        state.telemetrySmooth[key] = newVal;
+      } else {
+        state.telemetrySmooth[key] = state.telemetrySmooth[key] * (1 - alpha) + newVal * alpha;
+      }
+      return state.telemetrySmooth[key];
+    };
+
+    const modelLatencySmooth = smooth("modelLatency", modelLatency);
+    const rttSmooth = smooth("rtt", rtt);
+    const fpsSmooth = smooth("fps", fpsVal);
+
+    // Construct rich telemetry grid cells
+    let cells = [];
+
+    cells.push(`
+      <div class="telemetry-cell">
+        <span class="label">Frame</span>
         <span class="value font-mono">${state.frame}</span>
-      </span>
-      <span class="telemetry-pill">
-        <span class="label">MODEL LATENCY</span>
-        <span class="value font-mono">${modelLatency.toFixed(2)} ms</span>
-      </span>
-      <span class="telemetry-pill">
-        <span class="label">NETWORK RTT</span>
-        <span class="value font-mono">${rtt.toFixed(1)} ms</span>
-      </span>
-      <span class="telemetry-pill">
+      </div>
+    `);
+    cells.push(`
+      <div class="telemetry-cell">
+        <span class="label">Model Latency</span>
+        <span class="value font-mono">${modelLatencySmooth.toFixed(2)} ms</span>
+      </div>
+    `);
+    cells.push(`
+      <div class="telemetry-cell">
+        <span class="label">Network RTT</span>
+        <span class="value font-mono">${rttSmooth.toFixed(1)} ms</span>
+      </div>
+    `);
+    cells.push(`
+      <div class="telemetry-cell">
         <span class="label">FPS</span>
-        <span class="value font-mono">${fpsVal}</span>
-      </span>
+        <span class="value font-mono">${fpsSmooth.toFixed(0)}</span>
+      </div>
+    `);
+
+    if (result.telemetry) {
+      const tel = result.telemetry;
+      const devColor = tel.device === "cuda" ? "var(--accent-amber)" : "var(--text-muted)";
+      
+      const totalCpuSmooth = smooth("totalCpu", tel.cpu.total_pct);
+      const modelCpuSmooth = smooth("modelCpu", tel.cpu.model_pct);
+      const codeCpuSmooth = smooth("codeCpu", tel.cpu.code_pct);
+      const programRamSmooth = smooth("programRam", tel.memory.program_ram_mb);
+      const modelRamSmooth = smooth("modelRam", tel.memory.model_ram_mb);
+      
+      let modelRamStr = "";
+      if (modelRamSmooth < 1.0) {
+        modelRamStr = (modelRamSmooth * 1024).toFixed(1) + " KB";
+      } else {
+        modelRamStr = modelRamSmooth.toFixed(2) + " MB";
+      }
+
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Device</span>
+          <span class="value font-mono" style="color: ${devColor}">${tel.device.toUpperCase()}</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Total CPU</span>
+          <span class="value font-mono">${totalCpuSmooth.toFixed(1)}%</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Model CPU</span>
+          <span class="value font-mono">${modelCpuSmooth.toFixed(2)}%</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Program CPU</span>
+          <span class="value font-mono">${codeCpuSmooth.toFixed(2)}%</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Program Memory</span>
+          <span class="value font-mono">${programRamSmooth.toFixed(1)} MB</span>
+        </div>
+      `);
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Model Memory</span>
+          <span class="value font-mono">${modelRamStr}</span>
+        </div>
+      `);
+
+      if (tel.gpu) {
+        let modelVramSmooth = smooth("modelVram", tel.gpu.model_allocated_mb);
+        let gpuVramSmooth = smooth("gpuVram", tel.gpu.system_pct);
+        
+        cells.push(`
+          <div class="telemetry-cell" style="border-color: rgba(6, 182, 212, 0.25)">
+            <span class="label" style="color: var(--accent-cyan)">Model VRAM</span>
+            <span class="value font-mono" style="color: var(--accent-cyan)">${modelVramSmooth.toFixed(2)} MB</span>
+          </div>
+        `);
+        cells.push(`
+          <div class="telemetry-cell" style="border-color: rgba(6, 182, 212, 0.25)">
+            <span class="label" style="color: var(--accent-cyan)">GPU VRAM</span>
+            <span class="value font-mono" style="color: var(--accent-cyan)">${gpuVramSmooth.toFixed(1)}%</span>
+          </div>
+        `);
+      }
+    } else {
+      cells.push(`
+        <div class="telemetry-cell">
+          <span class="label">Device</span>
+          <span class="value font-mono">CPU</span>
+        </div>
+      `);
+    }
+
+    const telemetryHtml = `
+      <div class="telemetry-grid">
+        ${cells.join("")}
+      </div>
     `;
+
+    $("frameInfo").innerHTML = telemetryHtml;
     updateBars();
     updateTable();
     updateRig();
   } catch (error) {
     $("frameInfo").innerHTML = `
-      <span class="telemetry-pill" style="border-color: rgba(239, 68, 68, 0.3)">
-        <span class="label" style="color: var(--accent-red) !important">ERROR</span>
-        <span class="value font-mono" style="color: var(--accent-red) !important">${error.message}</span>
-      </span>
+      <div class="telemetry-grid" style="border-color: rgba(239, 68, 68, 0.3); grid-template-columns: 1fr;">
+        <div class="telemetry-cell" style="border: none; padding-bottom: 0;">
+          <span class="label" style="color: var(--accent-red) !important">ERROR</span>
+          <span class="value font-mono" style="color: var(--accent-red) !important; text-align: left; min-width: auto;">${error.message}</span>
+        </div>
+      </div>
     `;
   } finally {
     state.inferring = false;
