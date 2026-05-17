@@ -296,12 +296,32 @@ async function inferStep() {
     state.frame += 1;
     state.timeSinceUpdate = Math.min(state.timeSinceUpdate + state.deltaTime, 5.0);
     $("modelMessage").textContent = result.model_message || "";
-    $("frameInfo").textContent = `frame=${state.frame} time_since_update=${state.timeSinceUpdate.toFixed(3)}s`;
+    const fpsVal = (1 / Math.max(0.001, state.deltaTime)).toFixed(0);
+    const latencyVal = (state.timeSinceUpdate * 1000).toFixed(1);
+    $("frameInfo").innerHTML = `
+      <span class="telemetry-pill">
+        <span class="label">FRAME</span>
+        <span class="value font-mono">${state.frame}</span>
+      </span>
+      <span class="telemetry-pill">
+        <span class="label">LATENCY</span>
+        <span class="value font-mono">${latencyVal} ms</span>
+      </span>
+      <span class="telemetry-pill">
+        <span class="label">FPS</span>
+        <span class="value font-mono">${fpsVal}</span>
+      </span>
+    `;
     updateBars();
     updateTable();
     updateRig();
   } catch (error) {
-    $("frameInfo").textContent = error.message;
+    $("frameInfo").innerHTML = `
+      <span class="telemetry-pill" style="border-color: rgba(239, 68, 68, 0.3)">
+        <span class="label" style="color: var(--accent-red) !important">ERROR</span>
+        <span class="value font-mono" style="color: var(--accent-red) !important">${error.message}</span>
+      </span>
+    `;
   } finally {
     state.inferring = false;
   }
@@ -712,6 +732,52 @@ function initRig() {
   const root = new THREE.Group();
   scene.add(root);
 
+  // 1. Futuristic Cybernetic Grid Floor
+  const gridHelper = new THREE.GridHelper(12, 24, 0x06b6d4, 0x334155);
+  gridHelper.position.y = -1.2;
+  gridHelper.position.z = -0.2;
+  gridHelper.material.opacity = 0.22;
+  gridHelper.material.transparent = true;
+  scene.add(gridHelper);
+
+  // 2. Holographic Masculine 2D Head & Shoulders Blueprint (Anatomically Proportioned)
+  const headMat = new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.12 });
+  
+  // A. Properly Proportioned Closed Head Outline Loop (Z = -0.2)
+  const headPoints = [
+    new THREE.Vector3(0, -0.78, -0.2),      // Chin bottom
+    new THREE.Vector3(-0.25, -0.76, -0.2),  // Left Chin Corner (Broad masculine chin)
+    new THREE.Vector3(-0.82, -0.50, -0.2),  // Left Sharp Jaw Angle (Strong mandible)
+    new THREE.Vector3(-1.08, -0.05, -0.2),  // Left Cheek (Envelops eye tracking limits)
+    new THREE.Vector3(-1.06, 0.48, -0.2),   // Left Temple (Envelops eyebrow tracking limits)
+    new THREE.Vector3(-0.85, 0.96, -0.2),   // Left Square Forehead (Masculine hairline)
+    new THREE.Vector3(-0.42, 1.26, -0.2),   // Left Skull Crown
+    new THREE.Vector3(0, 1.32, -0.2),       // Top Crown Center
+    new THREE.Vector3(0.42, 1.26, -0.2),    // Right Skull Crown
+    new THREE.Vector3(0.85, 0.96, -0.2),    // Right Square Forehead
+    new THREE.Vector3(1.06, 0.48, -0.2),    // Right Temple
+    new THREE.Vector3(1.08, -0.05, -0.2),   // Right Cheek
+    new THREE.Vector3(0.82, -0.50, -0.2),   // Right Sharp Jaw Angle
+    new THREE.Vector3(0.25, -0.76, -0.2),   // Right Chin Corner
+    new THREE.Vector3(0, -0.78, -0.2),      // Back to Chin bottom
+  ];
+  const headGeom = new THREE.BufferGeometry().setFromPoints(headPoints);
+  scene.add(new THREE.Line(headGeom, headMat));
+
+  // B. Anatomically Anchored Neck & Shoulders Contour
+  const shoulderPoints = [
+    new THREE.Vector3(-1.7, -1.35, -0.2),   // Left Shoulder base
+    new THREE.Vector3(-0.8, -0.95, -0.2),   // Left Shoulder corner
+    new THREE.Vector3(-0.44, -0.95, -0.2),  // Left Neck base
+    new THREE.Vector3(-0.44, -0.58, -0.2),  // Left Neck top (Connects cleanly under jaw)
+    new THREE.Vector3(0.44, -0.58, -0.2),   // Right Neck top
+    new THREE.Vector3(0.44, -0.95, -0.2),   // Right Neck base
+    new THREE.Vector3(0.8, -0.95, -0.2),    // Right Shoulder corner
+    new THREE.Vector3(1.7, -1.35, -0.2),    // Right Shoulder base
+  ];
+  const shoulderGeom = new THREE.BufferGeometry().setFromPoints(shoulderPoints);
+  scene.add(new THREE.Line(shoulderGeom, headMat));
+
   let mode = null;
   let lastX = 0;
   let lastY = 0;
@@ -809,16 +875,19 @@ function updateRig() {
   }
 
   const mats = {
-    axis: new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.4 }),
     brow: new THREE.LineBasicMaterial({ color: 0xfbbf24, linewidth: 2 }),
     eye: new THREE.LineBasicMaterial({ color: 0x06b6d4, linewidth: 2 }),
     cheek: new THREE.LineBasicMaterial({ color: 0xec4899, linewidth: 2 }),
     nose: new THREE.LineBasicMaterial({ color: 0x8b5cf6, linewidth: 2 }),
     mouth: new THREE.LineBasicMaterial({ color: 0xf87171, linewidth: 2 }),
-    point: new THREE.MeshBasicMaterial({ color: 0xf8fafc }),
+    
+    // Cyber-glowing color-coded point materials
+    browPoint: new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+    eyePoint: new THREE.MeshBasicMaterial({ color: 0x06b6d4 }),
+    cheekPoint: new THREE.MeshBasicMaterial({ color: 0xec4899 }),
+    nosePoint: new THREE.MeshBasicMaterial({ color: 0x8b5cf6 }),
+    mouthPoint: new THREE.MeshBasicMaterial({ color: 0xf87171 }),
   };
-  line([[-1.35, 0, -0.25], [1.35, 0, -0.25]], mats.axis);
-  line([[0, -1, -0.25], [0, 1, -0.25]], mats.axis);
   drawRigLines(mats, lineWithMarkers);
   renderRig();
 }
@@ -834,23 +903,23 @@ function line(points, material) {
 }
 
 function drawRigLines(m, draw) {
-  draw([[-0.85, 0.58 + v("browOuterUp_L") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_L") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_L") * 0.24, 0.05]], m.brow, m.point);
-  draw([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_R") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_R") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUp_R") * 0.34, 0]], m.brow, m.point);
+  draw([[-0.85, 0.58 + v("browOuterUp_L") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_L") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_L") * 0.24, 0.05]], m.brow, m.browPoint);
+  draw([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_R") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_R") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUp_R") * 0.34, 0]], m.brow, m.browPoint);
   [[-0.5, "L"], [0.5, "R"]].forEach(([cx, side]) => {
     const h = 0.07 + v(`eyeWide_${side}`) * 0.25 - v(`eyeSquint_${side}`) * 0.12;
     const z = 0.12 + v(`eyeWide_${side}`) * 0.18;
-    draw([[cx - 0.24, 0.22, z], [cx, 0.22 + h, z + 0.05], [cx + 0.24, 0.22, z], [cx, 0.22 - h * 0.55, z + 0.02], [cx - 0.24, 0.22, z]], m.eye, m.point);
+    draw([[cx - 0.24, 0.22, z], [cx, 0.22 + h, z + 0.05], [cx + 0.24, 0.22, z], [cx, 0.22 - h * 0.55, z + 0.02], [cx - 0.24, 0.22, z]], m.eye, m.eyePoint);
   });
-  draw([[-0.76, -0.08, v("cheekSquint_L") * 0.42], [-0.42, -0.05 + v("cheekSquint_L") * 0.16, v("cheekSquint_L") * 0.46]], m.cheek, m.point);
-  draw([[0.42, -0.05 + v("cheekSquint_R") * 0.16, v("cheekSquint_R") * 0.46], [0.76, -0.08, v("cheekSquint_R") * 0.42]], m.cheek, m.point);
+  draw([[-0.76, -0.08, v("cheekSquint_L") * 0.42], [-0.42, -0.05 + v("cheekSquint_L") * 0.16, v("cheekSquint_L") * 0.46]], m.cheek, m.cheekPoint);
+  draw([[0.42, -0.05 + v("cheekSquint_R") * 0.16, v("cheekSquint_R") * 0.46], [0.76, -0.08, v("cheekSquint_R") * 0.42]], m.cheek, m.cheekPoint);
   const sneer = (v("noseSneer_L") + v("noseSneer_R")) * 0.5;
-  draw([[0, 0.2, 0.18], [-0.08 - v("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose, m.point);
+  draw([[0, 0.2, 0.18], [-0.08 - v("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose, m.nosePoint);
   const leftX = -0.34 - v("mouthStretch_L") * 0.3 - v("mouthDimple_L") * 0.1;
   const rightX = 0.34 + v("mouthStretch_R") * 0.3 + v("mouthDimple_R") * 0.1;
   const centerY = -0.48 + v("mouthUpperUp") * 0.16 - ((v("mouthPress_L") + v("mouthPress_R")) * 0.5) * 0.08;
   const leftY = -0.48 + v("mouthSmile_L") * 0.28 - v("mouthFrown_L") * 0.28;
   const rightY = -0.48 + v("mouthSmile_R") * 0.28 - v("mouthFrown_R") * 0.28;
-  draw([[leftX, leftY, 0.25], [-0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [0, centerY, 0.34], [0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [rightX, rightY, 0.25]], m.mouth, m.point);
+  draw([[leftX, leftY, 0.25], [-0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [0, centerY, 0.34], [0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [rightX, rightY, 0.25]], m.mouth, m.mouthPoint);
 }
 
 function renderRig() {
