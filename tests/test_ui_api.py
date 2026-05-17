@@ -51,6 +51,19 @@ class UIApiTests(unittest.TestCase):
         self.assertEqual(data.status_code, 200)
         self.assertEqual(metrics.status_code, 200)
 
+    def test_device_endpoint_controls_global_device(self) -> None:
+        response = self.client.post("/api/device", json={"device": "cpu"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["selected"], "cpu")
+
+        status = self.client.get("/api/status")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["device"]["selected"], "cpu")
+
+        response = self.client.post("/api/device", json={"device": "auto"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["selected"], "auto")
+
 
 if __name__ == "__main__":
     unittest.main()

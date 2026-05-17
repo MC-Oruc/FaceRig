@@ -61,16 +61,22 @@ def _collect_model_metrics(model) -> dict:
     }
 
 
-def _device_status() -> dict:
+def _device_status(device: str) -> dict:
     try:
+        from facerig.training.train import resolve_device
+
         import torch
 
+        effective = str(resolve_device(device))
         cuda_available = bool(torch.cuda.is_available())
-    except Exception:
+    except Exception as exc:
+        effective = f"error: {exc}"
         cuda_available = False
     return {
-        "auto": "cuda" if cuda_available else "cpu",
+        "selected": device,
+        "effective": effective,
         "cuda_available": cuda_available,
+        "modes": ["auto", "cpu", "cuda"],
     }
 
 
@@ -94,11 +100,13 @@ def _worker_loop(req_q: mp.Queue, res_q: mp.Queue, parent_pid: int) -> None:
         request_id = req.get("request_id")
         try:
             if req["type"] == "device_status":
-                res_q.put({"ok": True, "request_id": request_id, **_device_status()})
+                res_q.put(
+                    {"ok": True, "request_id": request_id, **_device_status(req["device"])}
+                )
             elif req["type"] == "infer":
                 start = time.perf_counter()
 
-                load_result = load_checkpoint_model(req["checkpoint_path"])
+                load_result = load_checkpoint_model(req["checkpoint_path"], req["device"])
                 if not load_result.ok or load_result.model is None:
                     res_q.put({"ok": False, "request_id": request_id, "error": load_result.message})
                     continue
@@ -187,17 +195,18 @@ class ModelWorker:
                 self._process.kill()
                 self._process.join(timeout=1.0)
 
-    def infer(self, checkpoint_path: str, input_vector: Any) -> dict:
+    def infer(self, checkpoint_path: str, input_vector: Any, device: str) -> dict:
         return self._request(
             {
                 "type": "infer",
                 "checkpoint_path": checkpoint_path,
                 "input_vector": np.asarray(input_vector, dtype=np.float32).tolist(),
+                "device": device,
             }
         )
 
-    def device_status(self) -> dict:
-        return self._request({"type": "device_status"}, timeout_s=10.0)
+    def device_status(self, device: str) -> dict:
+        return self._request({"type": "device_status", "device": device}, timeout_s=10.0)
 
     def _request(self, payload: dict, timeout_s: float = 30.0) -> dict:
         with self._lock:

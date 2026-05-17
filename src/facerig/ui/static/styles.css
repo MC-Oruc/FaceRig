@@ -100,6 +100,10 @@ h1 {
   font-size: 0.8125rem;
 }
 
+.device-picker {
+  position: relative;
+}
+
 .badge {
   padding: 5px 12px;
   border: 1px solid var(--border-accent);
@@ -110,6 +114,67 @@ h1 {
   color: var(--accent-amber);
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+}
+
+.badge:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 3px;
+}
+
+.badge.active {
+  border-color: rgba(34, 211, 238, 0.35);
+  background: rgba(34, 211, 238, 0.1);
+  color: var(--accent-cyan);
+}
+
+.device-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 160px;
+  padding: 6px;
+  background: rgba(7, 13, 26, 0.98);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  z-index: 200;
+}
+
+.device-menu[hidden] {
+  display: none;
+}
+
+.device-menu button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border: none !important;
+  border-radius: var(--radius-sm) !important;
+  padding: 8px 10px !important;
+  box-shadow: none !important;
+  text-align: left;
+  transform: none !important;
+}
+
+.device-menu button.active {
+  color: var(--accent-amber) !important;
+  background: var(--accent-amber-dim) !important;
+}
+
+.device-menu button.active::after {
+  content: "ON";
+  color: var(--accent-amber);
+  font-size: 0.625rem;
+}
+
+.device-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* ===== TABS ===== */
@@ -629,7 +694,7 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 
 .train-left .train-form {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-bottom: 14px;
 }

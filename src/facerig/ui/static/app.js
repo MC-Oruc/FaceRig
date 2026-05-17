@@ -16,6 +16,7 @@ const state = {
   chartScale: "logarithmic",
   telemetrySmooth: null,
   pendingInfer: false,
+  device: { selected: "auto", effective: "unknown", cudaAvailable: false, modes: ["auto", "cpu", "cuda"] },
 };
 
 async function api(path, options = {}) {
@@ -41,6 +42,54 @@ function numberOr(value, fallback = 0) {
 
 function setJson(id, value, compact = false) {
   $(id).textContent = JSON.stringify(value, null, compact ? 0 : 2);
+}
+
+function setDeviceState(device) {
+  state.device = {
+    selected: device.selected || "auto",
+    effective: device.effective || "unknown",
+    cudaAvailable: Boolean(device.cuda_available),
+    modes: device.modes || ["auto", "cpu", "cuda"],
+  };
+  renderDeviceBadge();
+}
+
+function renderDeviceBadge() {
+  const badge = $("deviceBadge");
+  const selected = state.device.selected.toUpperCase();
+  const effective = state.device.effective.toUpperCase();
+  badge.textContent = `DEVICE: ${selected} -> ${effective}`;
+  badge.classList.toggle("active", state.device.effective === "cuda");
+  badge.title = "Select device";
+  document.querySelectorAll("#deviceMenu [data-device]").forEach((button) => {
+    const mode = button.dataset.device;
+    const disabled = mode === "cuda" && !state.device.cudaAvailable;
+    button.disabled = disabled;
+    button.setAttribute("aria-checked", String(mode === state.device.selected));
+    button.classList.toggle("active", mode === state.device.selected);
+  });
+}
+
+function toggleDeviceMenu(forceOpen = null) {
+  const menu = $("deviceMenu");
+  const badge = $("deviceBadge");
+  const shouldOpen = forceOpen === null ? menu.hidden : forceOpen;
+  menu.hidden = !shouldOpen;
+  badge.setAttribute("aria-expanded", String(!menu.hidden));
+}
+
+async function chooseDevice(next) {
+  if (next === "cuda" && !state.device.cudaAvailable) return;
+  const device = await api("/api/device", {
+    method: "POST",
+    body: JSON.stringify({ device: next }),
+  });
+  setDeviceState(device);
+  toggleDeviceMenu(false);
+  state.telemetrySmooth = null;
+  if (!state.playing) {
+    await inferStep();
+  }
 }
 
 function compactTrainingState(data) {
@@ -140,7 +189,7 @@ async function init() {
   state.emotionNames = status.emotion_names;
   state.blendshapeNames = status.blendshape_names;
   state.emotion = state.emotionNames.map((name) => (name === "neutral" ? 1 : 0));
-  $("deviceBadge").textContent = `device: auto -> ${status.device.auto}`;
+  setDeviceState(status.device);
   buildEmotionControls();
   setupButtons();
   setupScaleToggles();
@@ -218,6 +267,30 @@ function setupCollapsibles() {
 }
 
 function setupButtons() {
+  $("deviceBadge").addEventListener("click", () => toggleDeviceMenu());
+  $("deviceBadge").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
+      event.preventDefault();
+      toggleDeviceMenu(true);
+      const active = document.querySelector("#deviceMenu button.active:not(:disabled)");
+      const first = document.querySelector("#deviceMenu button:not(:disabled)");
+      (active || first)?.focus();
+    }
+  });
+  document.querySelectorAll("#deviceMenu [data-device]").forEach((button) => {
+    button.addEventListener("click", () => chooseDevice(button.dataset.device));
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".device-picker")) {
+      toggleDeviceMenu(false);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      toggleDeviceMenu(false);
+      $("deviceBadge").focus();
+    }
+  });
   $("styleA").addEventListener("input", () => {
     const value = Number($("styleA").value);
     state.style = [value, 1 - value];
@@ -597,7 +670,6 @@ async function startTraining() {
     epochs: Number($("trainEpochs").value),
     batch_size: Number($("trainBatch").value),
     learning_rate: Number($("trainLr").value),
-    device: $("trainDevice").value,
   };
   const data = await api("/api/train/start", { method: "POST", body: JSON.stringify(payload) });
   renderTrainingLogs(compactTrainingState(data));

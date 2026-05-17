@@ -50,7 +50,10 @@ class TrainingRequest(BaseModel):
     epochs: int = 50
     batch_size: int = 256
     learning_rate: float = 0.001
-    device: str = "auto"
+
+
+class DeviceRequest(BaseModel):
+    device: str
 
 
 class ExportRequest(BaseModel):
@@ -79,6 +82,7 @@ app = FastAPI(title="FaceRig Lab", version="0.1.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.state.model_worker = ModelWorker()
 app.state.telemetry_sampler = TelemetrySampler()
+app.state.device_mode = "auto"
 
 
 def model_worker() -> ModelWorker:
@@ -87,6 +91,10 @@ def model_worker() -> ModelWorker:
 
 def telemetry_sampler() -> TelemetrySampler:
     return app.state.telemetry_sampler
+
+
+def selected_device() -> str:
+    return app.state.device_mode
 
 
 @app.on_event("startup")
@@ -109,19 +117,30 @@ def index() -> FileResponse:
 def status() -> dict:
     config = _load_config()
     paths = _paths_from_config(config)
-    device = model_worker().device_status()
-    if not device.get("ok"):
-        device = {"auto": "unknown", "cuda_available": False}
+    device = _device_payload()
     return {
         "emotion_names": EMOTION_NAMES,
         "blendshape_names": BLENDSHAPE_NAMES,
         "paths": {key: str(value) for key, value in paths.items()},
         "files": {key: value.exists() for key, value in paths.items()},
-        "device": {
-            "auto": device["auto"],
-            "cuda_available": device["cuda_available"],
-        },
+        "device": device,
     }
+
+
+@app.get("/api/device")
+def get_device() -> dict:
+    return _device_payload()
+
+
+@app.post("/api/device")
+def set_device(request: DeviceRequest) -> dict:
+    mode = _normalize_device(request.device)
+    if mode == "cuda":
+        probe = model_worker().device_status("cuda")
+        if not probe.get("ok") or str(probe.get("effective", "")).startswith("error:"):
+            raise HTTPException(status_code=400, detail=probe.get("effective", "CUDA is not available"))
+    app.state.device_mode = mode
+    return _device_payload()
 
 
 @app.post("/api/infer")
@@ -140,7 +159,7 @@ def infer(request: InferenceRequest) -> dict:
         np.asarray(request.style_values, dtype=np.float32),
     )
 
-    result = model_worker().infer(str(paths["checkpoint"]), input_vector)
+    result = model_worker().infer(str(paths["checkpoint"]), input_vector, selected_device())
     if not result.get("ok"):
         raise HTTPException(status_code=500, detail=result.get("error", "Inference failed"))
 
@@ -219,7 +238,8 @@ def train_start(request: TrainingRequest) -> dict:
     paths = _paths_from_config(config_data)
     model_config = config_data.get("model", {})
     training_config = config_data.get("training", {})
-    actual_device = _resolve_device_label(request.device)
+    device_mode = selected_device()
+    actual_device = _resolve_device_label(device_mode)
     if actual_device.startswith("error:"):
         raise HTTPException(status_code=400, detail=actual_device)
 
@@ -235,7 +255,7 @@ def train_start(request: TrainingRequest) -> dict:
         learning_rate=float(request.learning_rate),
         weight_decay=float(training_config.get("weight_decay", 0.0001)),
         validation_split=float(training_config.get("validation_split", 0.1)),
-        device=str(request.device),
+        device=device_mode,
         num_workers=int(training_config.get("num_workers", 0)),
         log_interval=int(training_config.get("log_interval", 10)),
         seed=int(training_config.get("seed", 42)),
@@ -377,6 +397,30 @@ def _resolve_device_label(device: str) -> str:
         return str(resolve_device(device))
     except Exception as exc:
         return f"error: {exc}"
+
+
+def _device_payload() -> dict:
+    device = model_worker().device_status(selected_device())
+    if not device.get("ok"):
+        return {
+            "selected": selected_device(),
+            "effective": "unknown",
+            "cuda_available": False,
+            "modes": ["auto", "cpu", "cuda"],
+        }
+    return {
+        "selected": device["selected"],
+        "effective": device["effective"],
+        "cuda_available": device["cuda_available"],
+        "modes": device["modes"],
+    }
+
+
+def _normalize_device(device: str) -> str:
+    normalized = str(device or "auto").lower()
+    if normalized not in {"auto", "cpu", "cuda"}:
+        raise HTTPException(status_code=400, detail="device must be auto, cpu, or cuda")
+    return normalized
 
 
 def _training_config_payload(config: Any | None) -> dict | None:

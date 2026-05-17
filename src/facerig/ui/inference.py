@@ -62,10 +62,10 @@ def build_input_vector(
     return np.concatenate([emotion, previous, time_values, style]).astype(np.float32)
 
 
-_MODEL_CACHE: dict[str, tuple[float, Any, dict]] = {}
+_MODEL_CACHE: dict[tuple[str, str], tuple[float, Any, dict]] = {}
 
 
-def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
+def load_checkpoint_model(path: str | Path, device: str = "auto") -> ModelLoadResult:
     """Load a FaceRigMLP checkpoint without raising UI-breaking errors (with caching)."""
 
     checkpoint_path = Path(path).resolve()
@@ -78,7 +78,8 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
         from facerig.models.mlp import FaceRigMLP
 
         mtime = checkpoint_path.stat().st_mtime
-        key = str(checkpoint_path)
+        device_str = _normalize_device(device)
+        key = (str(checkpoint_path), device_str)
 
         # Check cache
         if key in _MODEL_CACHE:
@@ -96,19 +97,14 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
         )
         model.load_state_dict(checkpoint["model_state_dict"])
 
-        # Determine target device
-        device_str = "auto"
-        if "training_config" in checkpoint and checkpoint["training_config"]:
-            device_str = checkpoint["training_config"].get("device", "auto")
-
         try:
             from facerig.training.train import resolve_device
 
-            device = resolve_device(device_str)
-        except Exception:
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            target_device = resolve_device(device_str)
+        except Exception as exc:
+            return ModelLoadResult(None, checkpoint, f"Could not resolve device {device_str}: {exc}")
 
-        model = model.to(device)
+        model = model.to(target_device)
         model.eval()
 
         # Update cache
@@ -117,6 +113,13 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
         return ModelLoadResult(None, None, f"Could not load model: {exc}")
 
     return ModelLoadResult(model, checkpoint, f"Loaded model: {checkpoint_path.name}")
+
+
+def _normalize_device(device: str) -> str:
+    normalized = str(device or "auto").lower()
+    if normalized not in {"auto", "cpu", "cuda"}:
+        raise ValueError("device must be auto, cpu, or cuda")
+    return normalized
 
 
 def run_inference(model: "FaceRigMLP", input_vector: np.ndarray) -> np.ndarray:
