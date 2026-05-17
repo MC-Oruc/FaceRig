@@ -190,32 +190,32 @@ Output Layer = 24 blendshape value
 Önerilen 24 blendshape çıkışı:
 
 ```text
-browDown_L
-browDown_R
+browDownLeft
+browDownRight
 browInnerUp
-browOuterUp_L
-browOuterUp_R
+browOuterUpLeft
+browOuterUpRight
 
-eyeSquint_L
-eyeSquint_R
-eyeWide_L
-eyeWide_R
+eyeSquintLeft
+eyeSquintRight
+eyeWideLeft
+eyeWideRight
 
-cheekSquint_L
-cheekSquint_R
-noseSneer_L
-noseSneer_R
+cheekSquintLeft
+cheekSquintRight
+noseSneerLeft
+noseSneerRight
 
-mouthSmile_L
-mouthSmile_R
-mouthFrown_L
-mouthFrown_R
-mouthPress_L
-mouthPress_R
-mouthDimple_L
-mouthDimple_R
-mouthStretch_L
-mouthStretch_R
+mouthSmileLeft
+mouthSmileRight
+mouthFrownLeft
+mouthFrownRight
+mouthPressLeft
+mouthPressRight
+mouthDimpleLeft
+mouthDimpleRight
+mouthStretchLeft
+mouthStretchRight
 mouthUpperUp
 ```
 
@@ -460,20 +460,20 @@ Her temel duygu için yaklaşık blendshape hedefleri elle tanımlanır.
 
 ```text
 angry:
-  browDown_L/R     → yüksek
-  eyeSquint_L/R    → orta
-  mouthPress_L/R   → orta
-  mouthSmile_L/R   → düşük
+  browDownLeft/Right     → yüksek
+  eyeSquintLeft/Right    → orta
+  mouthPressLeft/Right   → orta
+  mouthSmileLeft/Right   → düşük
 
 happy:
-  mouthSmile_L/R   → yüksek
-  cheekSquint_L/R  → orta
-  browDown_L/R     → düşük
+  mouthSmileLeft/Right   → yüksek
+  cheekSquintLeft/Right  → orta
+  browDownLeft/Right     → düşük
 
 sad:
-  browInnerUp      → orta-yüksek
-  mouthFrown_L/R   → yüksek
-  mouthSmile_L/R   → düşük
+  browInnerUp            → orta-yüksek
+  mouthFrownLeft/Right   → yüksek
+  mouthSmileLeft/Right   → düşük
 ```
 
 Bu değerler sabit kalmamalıdır. Her örnekte küçük rastgele farklar eklenmelidir.

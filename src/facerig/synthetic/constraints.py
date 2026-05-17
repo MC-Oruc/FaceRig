@@ -9,12 +9,12 @@ from facerig.models.blendshapes import BLENDSHAPE_NAMES
 _INDEX = {name: index for index, name in enumerate(BLENDSHAPE_NAMES)}
 
 _CONFLICT_PAIRS = [
-    ("mouthSmile_L", "mouthFrown_L"),
-    ("mouthSmile_R", "mouthFrown_R"),
-    ("browDown_L", "browOuterUp_L"),
-    ("browDown_R", "browOuterUp_R"),
-    ("eyeWide_L", "eyeSquint_L"),
-    ("eyeWide_R", "eyeSquint_R"),
+    ("mouthSmileLeft", "mouthFrownLeft"),
+    ("mouthSmileRight", "mouthFrownRight"),
+    ("browDownLeft", "browOuterUpLeft"),
+    ("browDownRight", "browOuterUpRight"),
+    ("eyeWideLeft", "eyeSquintLeft"),
+    ("eyeWideRight", "eyeSquintRight"),
 ]
 
 

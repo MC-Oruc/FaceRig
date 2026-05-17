@@ -903,22 +903,22 @@ function line(points, material) {
 }
 
 function drawRigLines(m, draw) {
-  draw([[-0.85, 0.58 + v("browOuterUp_L") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_L") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_L") * 0.24, 0.05]], m.brow, m.browPoint);
-  draw([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDown_R") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDown_R") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUp_R") * 0.34, 0]], m.brow, m.browPoint);
-  [[-0.5, "L"], [0.5, "R"]].forEach(([cx, side]) => {
-    const h = 0.07 + v(`eyeWide_${side}`) * 0.25 - v(`eyeSquint_${side}`) * 0.12;
-    const z = 0.12 + v(`eyeWide_${side}`) * 0.18;
+  draw([[-0.85, 0.58 + v("browOuterUpLeft") * 0.34, 0], [-0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDownLeft") * 0.3, 0.13], [-0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDownLeft") * 0.24, 0.05]], m.brow, m.browPoint);
+  draw([[0.18, 0.54 + v("browInnerUp") * 0.34 - v("browDownRight") * 0.24, 0.05], [0.45, 0.58 + v("browInnerUp") * 0.3 - v("browDownRight") * 0.3, 0.13], [0.85, 0.58 + v("browOuterUpRight") * 0.34, 0]], m.brow, m.browPoint);
+  [[-0.5, "Left"], [0.5, "Right"]].forEach(([cx, side]) => {
+    const h = 0.07 + v(`eyeWide${side}`) * 0.25 - v(`eyeSquint${side}`) * 0.12;
+    const z = 0.12 + v(`eyeWide${side}`) * 0.18;
     draw([[cx - 0.24, 0.22, z], [cx, 0.22 + h, z + 0.05], [cx + 0.24, 0.22, z], [cx, 0.22 - h * 0.55, z + 0.02], [cx - 0.24, 0.22, z]], m.eye, m.eyePoint);
   });
-  draw([[-0.76, -0.08, v("cheekSquint_L") * 0.42], [-0.42, -0.05 + v("cheekSquint_L") * 0.16, v("cheekSquint_L") * 0.46]], m.cheek, m.cheekPoint);
-  draw([[0.42, -0.05 + v("cheekSquint_R") * 0.16, v("cheekSquint_R") * 0.46], [0.76, -0.08, v("cheekSquint_R") * 0.42]], m.cheek, m.cheekPoint);
-  const sneer = (v("noseSneer_L") + v("noseSneer_R")) * 0.5;
-  draw([[0, 0.2, 0.18], [-0.08 - v("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose, m.nosePoint);
-  const leftX = -0.34 - v("mouthStretch_L") * 0.3 - v("mouthDimple_L") * 0.1;
-  const rightX = 0.34 + v("mouthStretch_R") * 0.3 + v("mouthDimple_R") * 0.1;
-  const centerY = -0.48 + v("mouthUpperUp") * 0.16 - ((v("mouthPress_L") + v("mouthPress_R")) * 0.5) * 0.08;
-  const leftY = -0.48 + v("mouthSmile_L") * 0.28 - v("mouthFrown_L") * 0.28;
-  const rightY = -0.48 + v("mouthSmile_R") * 0.28 - v("mouthFrown_R") * 0.28;
+  draw([[-0.76, -0.08, v("cheekSquintLeft") * 0.42], [-0.42, -0.05 + v("cheekSquintLeft") * 0.16, v("cheekSquintLeft") * 0.46]], m.cheek, m.cheekPoint);
+  draw([[0.42, -0.05 + v("cheekSquintRight") * 0.16, v("cheekSquintRight") * 0.46], [0.76, -0.08, v("cheekSquintRight") * 0.42]], m.cheek, m.cheekPoint);
+  const sneer = (v("noseSneerLeft") + v("noseSneerRight")) * 0.5;
+  draw([[0, 0.2, 0.18], [-0.08 - v("noseSneerLeft") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0.08 + v("noseSneerRight") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18], [0, 0.2, 0.18]], m.nose, m.nosePoint);
+  const leftX = -0.34 - v("mouthStretchLeft") * 0.3 - v("mouthDimpleLeft") * 0.1;
+  const rightX = 0.34 + v("mouthStretchRight") * 0.3 + v("mouthDimpleRight") * 0.1;
+  const centerY = -0.48 + v("mouthUpperUp") * 0.16 - ((v("mouthPressLeft") + v("mouthPressRight")) * 0.5) * 0.08;
+  const leftY = -0.48 + v("mouthSmileLeft") * 0.28 - v("mouthFrownLeft") * 0.28;
+  const rightY = -0.48 + v("mouthSmileRight") * 0.28 - v("mouthFrownRight") * 0.28;
   draw([[leftX, leftY, 0.25], [-0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [0, centerY, 0.34], [0.18, centerY + v("mouthUpperUp") * 0.1, 0.32], [rightX, rightY, 0.25]], m.mouth, m.mouthPoint);
 }
 

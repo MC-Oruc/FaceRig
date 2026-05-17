@@ -10,15 +10,15 @@ from facerig.synthetic.constraints import apply_constraints
 _INDEX = {name: index for index, name in enumerate(BLENDSHAPE_NAMES)}
 
 _MICRO_CHANNELS = [
-    "browDown_L",
-    "browDown_R",
+    "browDownLeft",
+    "browDownRight",
     "browInnerUp",
-    "eyeSquint_L",
-    "eyeSquint_R",
-    "cheekSquint_L",
-    "cheekSquint_R",
-    "mouthPress_L",
-    "mouthPress_R",
+    "eyeSquintLeft",
+    "eyeSquintRight",
+    "cheekSquintLeft",
+    "cheekSquintRight",
+    "mouthPressLeft",
+    "mouthPressRight",
 ]
 
 

@@ -170,11 +170,11 @@ def create_face_preview_html(values: np.ndarray, height: int = 430) -> str:
       }}
 
       function drawBrows(parent, material, pointMaterial) {{
-        const leftDown = value("browDown_L");
-        const rightDown = value("browDown_R");
+        const leftDown = value("browDownLeft");
+        const rightDown = value("browDownRight");
         const innerUp = value("browInnerUp");
-        const leftOuter = value("browOuterUp_L");
-        const rightOuter = value("browOuterUp_R");
+        const leftOuter = value("browOuterUpLeft");
+        const rightOuter = value("browOuterUpRight");
         drawSegment(parent, material, pointMaterial, [
           [-0.85, 0.58 + leftOuter * 0.34, 0.0],
           [-0.45, 0.58 + innerUp * 0.30 - leftDown * 0.30, 0.13],
@@ -189,8 +189,8 @@ def create_face_preview_html(values: np.ndarray, height: int = 430) -> str:
 
       function drawEyes(parent, material, pointMaterial) {{
         const configs = [
-          [-0.5, value("eyeWide_L"), value("eyeSquint_L")],
-          [0.5, value("eyeWide_R"), value("eyeSquint_R")],
+          [-0.5, value("eyeWideLeft"), value("eyeSquintLeft")],
+          [0.5, value("eyeWideRight"), value("eyeSquintRight")],
         ];
         for (const [cx, wide, squint] of configs) {{
           const h = 0.07 + wide * 0.25 - squint * 0.12;
@@ -207,36 +207,36 @@ def create_face_preview_html(values: np.ndarray, height: int = 430) -> str:
 
       function drawCheeks(parent, material, pointMaterial) {{
         drawSegment(parent, material, pointMaterial, [
-          [-0.76, -0.08, value("cheekSquint_L") * 0.42],
-          [-0.42, -0.05 + value("cheekSquint_L") * 0.16, value("cheekSquint_L") * 0.46],
+          [-0.76, -0.08, value("cheekSquintLeft") * 0.42],
+          [-0.42, -0.05 + value("cheekSquintLeft") * 0.16, value("cheekSquintLeft") * 0.46],
         ]);
         drawSegment(parent, material, pointMaterial, [
-          [0.42, -0.05 + value("cheekSquint_R") * 0.16, value("cheekSquint_R") * 0.46],
-          [0.76, -0.08, value("cheekSquint_R") * 0.42],
+          [0.42, -0.05 + value("cheekSquintRight") * 0.16, value("cheekSquintRight") * 0.46],
+          [0.76, -0.08, value("cheekSquintRight") * 0.42],
         ]);
       }}
 
       function drawNose(parent, material, pointMaterial) {{
-        const sneer = (value("noseSneer_L") + value("noseSneer_R")) * 0.5;
+        const sneer = (value("noseSneerLeft") + value("noseSneerRight")) * 0.5;
         drawSegment(parent, material, pointMaterial, [
           [0, 0.2, 0.18],
-          [-0.08 - value("noseSneer_L") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18],
-          [0.08 + value("noseSneer_R") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18],
+          [-0.08 - value("noseSneerLeft") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18],
+          [0.08 + value("noseSneerRight") * 0.12, -0.02 + sneer * 0.08, 0.33 + sneer * 0.18],
           [0, 0.2, 0.18],
         ]);
       }}
 
       function drawMouth(parent, material, pointMaterial) {{
-        const smileL = value("mouthSmile_L");
-        const smileR = value("mouthSmile_R");
-        const frownL = value("mouthFrown_L");
-        const frownR = value("mouthFrown_R");
-        const press = (value("mouthPress_L") + value("mouthPress_R")) * 0.5;
-        const stretchL = value("mouthStretch_L");
-        const stretchR = value("mouthStretch_R");
+        const smileL = value("mouthSmileLeft");
+        const smileR = value("mouthSmileRight");
+        const frownL = value("mouthFrownLeft");
+        const frownR = value("mouthFrownRight");
+        const press = (value("mouthPressLeft") + value("mouthPressRight")) * 0.5;
+        const stretchL = value("mouthStretchLeft");
+        const stretchR = value("mouthStretchRight");
         const upper = value("mouthUpperUp");
-        const dimpleL = value("mouthDimple_L");
-        const dimpleR = value("mouthDimple_R");
+        const dimpleL = value("mouthDimpleLeft");
+        const dimpleR = value("mouthDimpleRight");
         const leftX = -0.34 - stretchL * 0.30 - dimpleL * 0.10;
         const rightX = 0.34 + stretchR * 0.30 + dimpleR * 0.10;
         const centerY = -0.48 + upper * 0.16 - press * 0.08;
