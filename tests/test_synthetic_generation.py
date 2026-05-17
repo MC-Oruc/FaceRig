@@ -42,6 +42,20 @@ class SyntheticGenerationTests(unittest.TestCase):
         self.assertFalse(np.array_equal(cold.x, hot.x))
         self.assertFalse(np.array_equal(cold.y, hot.y))
 
+    def test_delta_time_jitter_changes_time_feature(self) -> None:
+        dataset = generate_dataset(
+            SyntheticGenerationConfig(
+                frame_count=128,
+                seed=17,
+                delta_time_jitter=0.2,
+                emotion_gap_min_seconds=0.5,
+                emotion_gap_max_seconds=1.0,
+            )
+        )
+
+        delta_times = dataset.x[:, 31]
+        self.assertGreater(float(delta_times.max() - delta_times.min()), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

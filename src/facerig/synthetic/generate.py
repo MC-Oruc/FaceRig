@@ -41,6 +41,9 @@ def main() -> None:
         temperature=temperature,
         sequence_min_frames=int(synthetic_config.get("sequence_min_frames", 60)),
         sequence_max_frames=int(synthetic_config.get("sequence_max_frames", 300)),
+        delta_time_jitter=float(synthetic_config.get("delta_time_jitter", 0.0)),
+        emotion_gap_min_seconds=_optional_float(synthetic_config.get("emotion_gap_min_seconds")),
+        emotion_gap_max_seconds=_optional_float(synthetic_config.get("emotion_gap_max_seconds")),
     )
 
     dataset = generate_dataset(generation_config)
@@ -71,3 +74,13 @@ def _load_yaml(path: str | Path) -> dict:
         return {}
     with config_path.open("r", encoding="utf-8") as file:
         return yaml.safe_load(file) or {}
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+if __name__ == "__main__":
+    main()

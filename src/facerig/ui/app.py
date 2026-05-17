@@ -52,9 +52,9 @@ class InferenceRequest(BaseModel):
 
 
 class TrainingRequest(BaseModel):
-    epochs: int = 50
+    epochs: int = 400
     batch_size: int = 256
-    learning_rate: float = 0.001
+    learning_rate: float = 0.0005
     early_stopping_patience: int | None = None
     early_stopping_min_delta: float | None = None
     early_stopping_min_epochs: int | None = None

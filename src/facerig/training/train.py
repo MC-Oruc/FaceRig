@@ -20,6 +20,16 @@ from facerig.models.gru import DEFAULT_INPUT_LAYOUT, FaceRigGRU
 from facerig.training.data import load_sequence_npz_dataset, split_indices
 
 
+LOSS_METRIC_NAMES = (
+    "loss",
+    "pose_loss",
+    "delta_loss",
+    "velocity_loss",
+    "jerk_loss",
+    "range_loss",
+)
+
+
 @dataclass(frozen=True)
 class TrainingRunConfig:
     data_path: Path = Path("data/synthetic/synthetic_face_rig.npz")
@@ -33,22 +43,22 @@ class TrainingRunConfig:
     warmup_steps: int = 10
     sequence_window: int = 128
     sequence_stride: int = 64
-    final_teacher_forcing_ratio: float = 0.25
+    final_teacher_forcing_ratio: float = 0.40
     warmup_loss_steps: int = 4
-    epochs: int = 50
+    epochs: int = 400
     batch_size: int = 256
-    learning_rate: float = 0.001
+    learning_rate: float = 0.0005
     weight_decay: float = 0.0001
     validation_split: float = 0.1
     device: str = "auto"
     num_workers: int = 0
     log_interval: int = 10
     seed: int = 42
-    early_stopping_patience: int = 12
+    early_stopping_patience: int = 30
     early_stopping_min_delta: float = 0.00001
-    early_stopping_min_epochs: int = 10
-    target_val_loss: float = 0.0004
-    target_train_loss: float = 0.00025
+    early_stopping_min_epochs: int = 40
+    target_val_loss: float = 0.002
+    target_train_loss: float = 0.0006
     divergence_loss: float = 0.25
     overfit_gap_ratio: float = 4.0
 
@@ -164,6 +174,7 @@ def train_model(
 
     history: list[dict] = []
     best_val_loss = float("inf")
+    early_stop_best_val_loss = float("inf")
     best_state: dict[str, torch.Tensor] | None = None
     stopped = False
     early_stopped = False
@@ -189,7 +200,7 @@ def train_model(
             break
 
         teacher_forcing_ratio = _teacher_forcing_ratio(epoch, config)
-        train_loss = _train_epoch(
+        train_metrics = _train_epoch(
             model,
             train_loader,
             optimizer,
@@ -200,35 +211,40 @@ def train_model(
             stop_event,
             pause_event,
         )
+        train_loss = train_metrics["loss"]
         if stop_event is not None and stop_event.is_set():
             stopped = True
             stop_reason = "aborted"
 
-        val_loss = _evaluate(model, val_loader, device, config)
+        val_metrics = _evaluate(model, val_loader, device, config)
+        val_loss = val_metrics["loss"]
         elapsed_seconds = time.perf_counter() - run_started_at
         avg_epoch_seconds = elapsed_seconds / max(1, epoch)
         remaining_seconds = avg_epoch_seconds * max(0, config.epochs - epoch)
-        improved = val_loss < (best_val_loss - config.early_stopping_min_delta)
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            best_state = {name: tensor.detach().cpu().clone() for name, tensor in model.state_dict().items()}
+        improved = val_loss < (early_stop_best_val_loss - config.early_stopping_min_delta)
+        if improved:
+            early_stop_best_val_loss = val_loss
+            stale_epochs = 0
+        else:
+            stale_epochs += 1
         row = {
             "epoch": epoch,
             "train_loss": train_loss,
             "val_loss": val_loss,
-            "best_val_loss": min(best_val_loss, val_loss),
+            "best_val_loss": best_val_loss,
             "teacher_forcing_ratio": teacher_forcing_ratio,
             "stopped": stopped,
             "elapsed_seconds": elapsed_seconds,
             "eta_seconds": remaining_seconds,
             "early_stopped": False,
             "stop_reason": None,
+            **_prefixed_metrics("train", train_metrics),
+            **_prefixed_metrics("val", val_metrics),
         }
         history.append(row)
-
-        if improved:
-            best_val_loss = val_loss
-            best_state = {name: tensor.detach().cpu().clone() for name, tensor in model.state_dict().items()}
-            stale_epochs = 0
-        else:
-            stale_epochs += 1
 
         if _should_log(epoch, config):
             print(
@@ -265,6 +281,8 @@ def train_model(
             "best_val_loss": None,
             "final_train_loss": None,
             "final_val_loss": None,
+            "final_train_components": None,
+            "final_val_components": None,
             "stopped": True,
             "early_stopped": False,
             "stop_reason": stop_reason or "aborted",
@@ -282,6 +300,8 @@ def train_model(
             "best_val_loss": best_val_loss,
             "final_train_loss": history[-1]["train_loss"],
             "final_val_loss": history[-1]["val_loss"],
+            "final_train_components": _components_from_row("train", history[-1]),
+            "final_val_components": _components_from_row("val", history[-1]),
             "stopped": stopped,
             "early_stopped": early_stopped,
             "stop_reason": stop_reason,
@@ -331,9 +351,9 @@ def _train_epoch(
     teacher_forcing_ratio: float,
     stop_event: threading.Event | None = None,
     pause_event: threading.Event | None = None,
-) -> float:
+) -> dict[str, float]:
     model.train()
-    total_loss = 0.0
+    totals = {name: 0.0 for name in LOSS_METRIC_NAMES}
     total_windows = 0
     batch_generator = torch.Generator(device=device).manual_seed(config.seed + epoch)
     for x_batch, y_batch in loader:
@@ -342,7 +362,7 @@ def _train_epoch(
         x_batch = x_batch.to(device)
         y_batch = y_batch.to(device)
         optimizer.zero_grad(set_to_none=True)
-        loss = _sequence_loss(
+        losses = _sequence_loss_components(
             model,
             x_batch,
             y_batch,
@@ -350,12 +370,14 @@ def _train_epoch(
             teacher_forcing_ratio=teacher_forcing_ratio,
             batch_generator=batch_generator,
         )
+        loss = losses["loss"]
         loss.backward()
         optimizer.step()
         batch_size = x_batch.shape[0]
-        total_loss += float(loss.detach().cpu()) * batch_size
+        for name in LOSS_METRIC_NAMES:
+            totals[name] += float(losses[name].detach().cpu()) * batch_size
         total_windows += batch_size
-    return total_loss / max(1, total_windows)
+    return {name: value / max(1, total_windows) for name, value in totals.items()}
 
 
 @torch.no_grad()
@@ -364,14 +386,14 @@ def _evaluate(
     loader: DataLoader,
     device: torch.device,
     config: TrainingRunConfig,
-) -> float:
+) -> dict[str, float]:
     model.eval()
-    total_loss = 0.0
+    totals = {name: 0.0 for name in LOSS_METRIC_NAMES}
     total_windows = 0
     for x_batch, y_batch in loader:
         x_batch = x_batch.to(device)
         y_batch = y_batch.to(device)
-        loss = _sequence_loss(
+        losses = _sequence_loss_components(
             model,
             x_batch,
             y_batch,
@@ -380,9 +402,10 @@ def _evaluate(
             batch_generator=None,
         )
         batch_size = x_batch.shape[0]
-        total_loss += float(loss.detach().cpu()) * batch_size
+        for name in LOSS_METRIC_NAMES:
+            totals[name] += float(losses[name].detach().cpu()) * batch_size
         total_windows += batch_size
-    return total_loss / max(1, total_windows)
+    return {name: value / max(1, total_windows) for name, value in totals.items()}
 
 
 def _sequence_loss(
@@ -393,6 +416,24 @@ def _sequence_loss(
     teacher_forcing_ratio: float,
     batch_generator: torch.Generator | None,
 ) -> torch.Tensor:
+    return _sequence_loss_components(
+        model,
+        x_batch,
+        y_batch,
+        config,
+        teacher_forcing_ratio,
+        batch_generator,
+    )["loss"]
+
+
+def _sequence_loss_components(
+    model: FaceRigGRU,
+    x_batch: torch.Tensor,
+    y_batch: torch.Tensor,
+    config: TrainingRunConfig,
+    teacher_forcing_ratio: float,
+    batch_generator: torch.Generator | None,
+) -> dict[str, torch.Tensor]:
     batch_size, sequence_length, _ = x_batch.shape
     hidden = model.initial_hidden(batch_size, x_batch.device, x_batch.dtype)
     previous_slice = _previous_face_slice(model)
@@ -458,13 +499,21 @@ def _sequence_loss(
         weights,
     )
 
-    return (
+    loss = (
         pose_loss
         + 0.2 * delta_loss
         + 0.05 * velocity_loss
         + 0.02 * jerk_loss
         + 0.01 * range_loss
     )
+    return {
+        "loss": loss,
+        "pose_loss": pose_loss,
+        "delta_loss": delta_loss,
+        "velocity_loss": velocity_loss,
+        "jerk_loss": jerk_loss,
+        "range_loss": range_loss,
+    }
 
 
 def _teacher_forcing_ratio(epoch: int, config: TrainingRunConfig) -> float:
@@ -472,12 +521,28 @@ def _teacher_forcing_ratio(epoch: int, config: TrainingRunConfig) -> float:
         return config.final_teacher_forcing_ratio
     progress = (epoch - 1) / max(1, config.epochs - 1)
     final = float(max(0.0, min(1.0, config.final_teacher_forcing_ratio)))
-    if progress <= 0.3:
+    if progress <= 0.4:
         return 1.0
-    if progress >= 0.8:
+    if progress >= 0.9:
         return final
-    local = (progress - 0.3) / 0.5
+    local = (progress - 0.4) / 0.5
     return 1.0 + (final - 1.0) * local
+
+
+def _prefixed_metrics(prefix: str, metrics: dict[str, float]) -> dict[str, float]:
+    return {
+        f"{prefix}_{name}": float(value)
+        for name, value in metrics.items()
+        if name != "loss"
+    }
+
+
+def _components_from_row(prefix: str, row: dict) -> dict[str, float]:
+    return {
+        name: float(row[f"{prefix}_{name}"])
+        for name in LOSS_METRIC_NAMES
+        if name != "loss" and f"{prefix}_{name}" in row
+    }
 
 
 def _previous_face_slice(model: FaceRigGRU) -> slice:

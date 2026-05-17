@@ -108,11 +108,17 @@ class TrainingTests(unittest.TestCase):
             checkpoint_exists = checkpoint_path.exists()
             metrics_exists = metrics_path.exists()
             onnx_exists = onnx_path.exists()
+            best_history_val = min(row["val_loss"] for row in metrics["history"])
 
         self.assertTrue(checkpoint_exists)
         self.assertTrue(metrics_exists)
         self.assertTrue(onnx_exists)
         self.assertEqual(metrics["epochs"], 2)
+        self.assertAlmostEqual(metrics["best_val_loss"], best_history_val)
+        self.assertIn("final_train_components", metrics)
+        self.assertIn("final_val_components", metrics)
+        self.assertIn("pose_loss", metrics["final_val_components"])
+        self.assertIn("val_pose_loss", metrics["history"][-1])
 
     def test_training_progress_callback_and_stop(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

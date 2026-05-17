@@ -998,6 +998,41 @@ async function loadMetrics() {
   drawMetrics(data.history || []);
 }
 
+function renderLossComponentGrid(data) {
+  const train = data.final_train_components || {};
+  const val = data.final_val_components || {};
+  const names = ["pose_loss", "delta_loss", "velocity_loss", "jerk_loss", "range_loss"];
+  const labels = {
+    pose_loss: "Pose",
+    delta_loss: "Delta",
+    velocity_loss: "Velocity",
+    jerk_loss: "Jerk",
+    range_loss: "Range",
+  };
+  const hasComponents = names.some((name) => train[name] != null || val[name] != null);
+  if (!hasComponents) return "";
+
+  const cards = names.map((name) => {
+    const trainValue = train[name] != null ? Number(train[name]).toExponential(3) : "-";
+    const valValue = val[name] != null ? Number(val[name]).toExponential(3) : "-";
+    return `
+      <div class="metric-card">
+        <span>${labels[name]}</span>
+        <strong>${trainValue} / ${valValue}</strong>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="divider"></div>
+    <div class="history-header">
+      <h2>Final Loss Components</h2>
+      <span class="muted font-mono">train / val</span>
+    </div>
+    <div class="metrics-summary-grid">${cards}</div>
+  `;
+}
+
 function renderMetricsDetails(data) {
   const container = $("metricsDetails");
   if (!container) return;
@@ -1099,7 +1134,7 @@ function renderMetricsDetails(data) {
     </div>
   `;
 
-  container.innerHTML = summaryHtml + historyHtml;
+  container.innerHTML = summaryHtml + renderLossComponentGrid(data) + historyHtml;
 }
 
 function drawLoss(rows) {

@@ -118,9 +118,9 @@
           <div class="train-left">
             <div class="form-subhead">Run Setup</div>
             <div class="train-form">
-              <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="500" value="50"></div>
+              <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="1000" value="400"></div>
               <div class="input-group"><label>Batch Size</label><input id="trainBatch" type="number" min="1" max="8192" value="256"></div>
-              <div class="input-group"><label>Learning Rate</label><input id="trainLr" type="number" min="0.000001" max="1" value="0.001" step="0.0001"></div>
+              <div class="input-group"><label>Learning Rate</label><input id="trainLr" type="number" min="0.000001" max="1" value="0.0005" step="0.0001"></div>
             </div>
             <div class="button-row">
               <button id="startTrainBtn">START</button>
@@ -141,10 +141,10 @@
           </div>
           <div class="auto-stop-form">
             <div class="form-subhead">Auto Stop Rules</div>
-            <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.0004" step="0.0001"></label></div>
-            <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.00025" step="0.0001"></label></div>
-            <div class="input-group"><label>Min Epochs<input id="earlyMinEpochs" type="number" min="1" max="500" value="10"></label></div>
-            <div class="input-group"><label>Patience<input id="earlyPatience" type="number" min="1" max="200" value="12"></label></div>
+            <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.002" step="0.0001"></label></div>
+            <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.0006" step="0.0001"></label></div>
+            <div class="input-group"><label>Min Epochs<input id="earlyMinEpochs" type="number" min="1" max="1000" value="40"></label></div>
+            <div class="input-group"><label>Patience<input id="earlyPatience" type="number" min="1" max="400" value="30"></label></div>
             <div class="input-group"><label>Min Delta<input id="earlyMinDelta" type="number" min="0" max="1" value="0.00001" step="0.00001"></label></div>
             <div class="input-group"><label>Divergence<input id="divergenceLoss" type="number" min="0" max="10" value="0.25" step="0.01"></label></div>
             <div class="input-group"><label>Overfit Ratio<input id="overfitGapRatio" type="number" min="1" max="100" value="4" step="0.1"></label></div>

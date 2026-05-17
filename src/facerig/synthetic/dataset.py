@@ -22,6 +22,9 @@ class SyntheticGenerationConfig:
     temperature: float = 0.35
     sequence_min_frames: int = 60
     sequence_max_frames: int = 300
+    delta_time_jitter: float = 0.0
+    emotion_gap_min_seconds: float | None = None
+    emotion_gap_max_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,14 @@ def generate_dataset(config: SyntheticGenerationConfig) -> SyntheticDataset:
         raise ValueError("sequence_min_frames must be greater than 1")
     if config.sequence_max_frames < config.sequence_min_frames:
         raise ValueError("sequence_max_frames must be >= sequence_min_frames")
+    if config.delta_time_jitter < 0.0:
+        raise ValueError("delta_time_jitter must be >= 0")
+    if (
+        config.emotion_gap_min_seconds is not None
+        and config.emotion_gap_max_seconds is not None
+        and config.emotion_gap_max_seconds < config.emotion_gap_min_seconds
+    ):
+        raise ValueError("emotion_gap_max_seconds must be >= emotion_gap_min_seconds")
 
     temperature = float(np.clip(config.temperature, 0.0, 1.0))
     rng = np.random.default_rng(config.seed)
@@ -73,6 +84,9 @@ def generate_dataset(config: SyntheticGenerationConfig) -> SyntheticDataset:
             sequence_length=sequence_length,
             fps=config.fps,
             delta_time=delta_time,
+            delta_time_jitter=config.delta_time_jitter,
+            emotion_gap_min_seconds=config.emotion_gap_min_seconds,
+            emotion_gap_max_seconds=config.emotion_gap_max_seconds,
             rng=rng,
             temperature=temperature,
         )
@@ -146,6 +160,9 @@ def _generate_sequence(
     sequence_length: int,
     fps: int,
     delta_time: float,
+    delta_time_jitter: float,
+    emotion_gap_min_seconds: float | None,
+    emotion_gap_max_seconds: float | None,
     rng: np.random.Generator,
     temperature: float,
 ) -> list[dict[str, np.ndarray | int]]:
@@ -163,17 +180,24 @@ def _generate_sequence(
         if frame_id >= next_update_frame:
             emotion = _sample_emotion(rng, temperature)
             time_since_update = 0.0
-            next_update_frame = frame_id + _sample_update_gap_frames(rng, fps, temperature)
+            next_update_frame = frame_id + _sample_update_gap_frames(
+                rng,
+                fps,
+                temperature,
+                emotion_gap_min_seconds,
+                emotion_gap_max_seconds,
+            )
 
         previous = current.copy()
+        frame_delta_time = _sample_delta_time(delta_time, delta_time_jitter, rng)
         target = target_from_emotion(emotion, style, rng, temperature)
         smoothing_speed = float(rng.uniform(4.0, 8.0 + 6.0 * temperature))
-        alpha = smoothing_speed * delta_time
+        alpha = smoothing_speed * frame_delta_time
         current = lerp(previous, target, alpha)
         current = apply_micro_motion(current, frame_id, fps, micro_phase, rng, temperature)
         current = apply_constraints(current)
 
-        delta_time_normalized = np.clip(delta_time, 0.0, 1.0)
+        delta_time_normalized = np.clip(frame_delta_time, 0.0, 1.0)
         time_since_update_normalized = np.clip(time_since_update / 5.0, 0.0, 1.0)
         time_values = np.asarray(
             [delta_time_normalized, time_since_update_normalized], dtype=np.float32
@@ -192,7 +216,7 @@ def _generate_sequence(
                 "frame_id": frame_id,
             }
         )
-        time_since_update += delta_time
+        time_since_update += frame_delta_time
 
     return rows
 
@@ -206,11 +230,33 @@ def _sample_update_gap_frames(
     rng: np.random.Generator,
     fps: int,
     temperature: float,
+    min_seconds_override: float | None = None,
+    max_seconds_override: float | None = None,
 ) -> int:
-    min_seconds = max(0.35, 1.5 - temperature * 0.9)
-    max_seconds = 4.5 + temperature * 4.0
+    min_seconds = (
+        float(min_seconds_override)
+        if min_seconds_override is not None
+        else max(0.35, 1.5 - temperature * 0.9)
+    )
+    max_seconds = (
+        float(max_seconds_override)
+        if max_seconds_override is not None
+        else 4.5 + temperature * 4.0
+    )
+    max_seconds = max(min_seconds, max_seconds)
     seconds = float(rng.uniform(min_seconds, max_seconds))
     return max(1, int(round(seconds * fps)))
+
+
+def _sample_delta_time(
+    base_delta_time: float,
+    jitter: float,
+    rng: np.random.Generator,
+) -> float:
+    if jitter <= 0.0:
+        return base_delta_time
+    scale = float(rng.uniform(max(0.05, 1.0 - jitter), 1.0 + jitter))
+    return max(0.0, base_delta_time * scale)
 
 
 def _sample_emotion(rng: np.random.Generator, temperature: float) -> np.ndarray:
