@@ -60,14 +60,27 @@ def build_input_vector(
     return np.concatenate([emotion, previous, time_values, style]).astype(np.float32)
 
 
-def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
-    """Load a FaceRigMLP checkpoint without raising UI-breaking errors."""
+_MODEL_CACHE: dict[str, tuple[float, FaceRigMLP, dict]] = {}
 
-    checkpoint_path = Path(path)
+
+def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
+    """Load a FaceRigMLP checkpoint without raising UI-breaking errors (with caching)."""
+
+    checkpoint_path = Path(path).resolve()
     if not checkpoint_path.exists():
         return ModelLoadResult(None, None, f"Model file not found: {checkpoint_path}")
 
     try:
+        mtime = checkpoint_path.stat().st_mtime
+        key = str(checkpoint_path)
+
+        # Check cache
+        if key in _MODEL_CACHE:
+            cached_mtime, model, checkpoint = _MODEL_CACHE[key]
+            if cached_mtime == mtime:
+                return ModelLoadResult(model, checkpoint, f"Loaded model (cached): {checkpoint_path.name}")
+
+        # Fresh load
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
         model_config = checkpoint.get("model_config", {})
         model = FaceRigMLP(
@@ -77,10 +90,13 @@ def load_checkpoint_model(path: str | Path) -> ModelLoadResult:
         )
         model.load_state_dict(checkpoint["model_state_dict"])
         model.eval()
+
+        # Update cache
+        _MODEL_CACHE[key] = (mtime, model, checkpoint)
     except Exception as exc:
         return ModelLoadResult(None, None, f"Could not load model: {exc}")
 
-    return ModelLoadResult(model, checkpoint, f"Loaded model: {checkpoint_path}")
+    return ModelLoadResult(model, checkpoint, f"Loaded model: {checkpoint_path.name}")
 
 
 @torch.no_grad()

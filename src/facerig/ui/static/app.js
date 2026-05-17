@@ -281,6 +281,7 @@ function schedulePlayStep() {
 async function inferStep() {
   if (state.inferring) return;
   state.inferring = true;
+  const start = performance.now();
   try {
     const result = await api("/api/infer", {
       method: "POST",
@@ -292,20 +293,25 @@ async function inferStep() {
         style_values: state.style,
       }),
     });
+    const rtt = performance.now() - start;
     state.previous = result.blendshape_values;
     state.frame += 1;
     state.timeSinceUpdate = Math.min(state.timeSinceUpdate + state.deltaTime, 5.0);
     $("modelMessage").textContent = result.model_message || "";
     const fpsVal = (1 / Math.max(0.001, state.deltaTime)).toFixed(0);
-    const latencyVal = (state.timeSinceUpdate * 1000).toFixed(1);
+    const modelLatency = result.latency_ms || 0;
     $("frameInfo").innerHTML = `
       <span class="telemetry-pill">
         <span class="label">FRAME</span>
         <span class="value font-mono">${state.frame}</span>
       </span>
       <span class="telemetry-pill">
-        <span class="label">LATENCY</span>
-        <span class="value font-mono">${latencyVal} ms</span>
+        <span class="label">MODEL LATENCY</span>
+        <span class="value font-mono">${modelLatency.toFixed(2)} ms</span>
+      </span>
+      <span class="telemetry-pill">
+        <span class="label">NETWORK RTT</span>
+        <span class="value font-mono">${rtt.toFixed(1)} ms</span>
       </span>
       <span class="telemetry-pill">
         <span class="label">FPS</span>

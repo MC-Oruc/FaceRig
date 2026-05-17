@@ -103,6 +103,9 @@ def status() -> dict:
 
 @app.post("/api/infer")
 def infer(request: InferenceRequest) -> dict:
+    import time
+    start_time = time.perf_counter()
+    
     paths = _paths_from_config(_load_config())
     load_result = load_checkpoint_model(paths["checkpoint"])
     if not load_result.ok or load_result.model is None:
@@ -116,10 +119,13 @@ def infer(request: InferenceRequest) -> dict:
         np.asarray(request.style_values, dtype=np.float32),
     )
     output = run_inference(load_result.model, input_vector)
+    
+    latency_ms = (time.perf_counter() - start_time) * 1000.0
     return {
         "blendshape_values": output.tolist(),
         "blendshape_rows": blendshape_rows(output),
         "model_message": load_result.message,
+        "latency_ms": round(latency_ms, 3),
     }
 
 
