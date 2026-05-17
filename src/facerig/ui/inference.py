@@ -9,21 +9,28 @@ from typing import Any, TYPE_CHECKING
 import numpy as np
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
-from facerig.synthetic.constraints import apply_constraints
 
 if TYPE_CHECKING:
-    from facerig.models.mlp import FaceRigMLP
+    import torch
+
+    from facerig.models.gru import FaceRigGRU
 
 
 @dataclass(frozen=True)
 class ModelLoadResult:
-    model: "FaceRigMLP | None"
+    model: "FaceRigGRU | None"
     checkpoint: dict | None
     message: str
 
     @property
     def ok(self) -> bool:
         return self.model is not None
+
+
+@dataclass(frozen=True)
+class InferenceRunResult:
+    output: np.ndarray
+    hidden: "torch.Tensor"
 
 
 def default_emotion_values() -> np.ndarray:
@@ -54,7 +61,7 @@ def build_input_vector(
     style = _validate_vector("style_values", style_values, 2)
     time_values = np.asarray(
         [
-            np.clip(delta_time / 0.1, 0.0, 1.0),
+            np.clip(delta_time, 0.0, 1.0),
             np.clip(time_since_last_emotion_update / 5.0, 0.0, 1.0),
         ],
         dtype=np.float32,
@@ -66,7 +73,7 @@ _MODEL_CACHE: dict[tuple[str, str], tuple[float, Any, dict]] = {}
 
 
 def load_checkpoint_model(path: str | Path, device: str = "auto") -> ModelLoadResult:
-    """Load a FaceRigMLP checkpoint without raising UI-breaking errors (with caching)."""
+    """Load a FaceRigGRU checkpoint without raising UI-breaking errors (with caching)."""
 
     checkpoint_path = Path(path).resolve()
     if not checkpoint_path.exists():
@@ -75,7 +82,7 @@ def load_checkpoint_model(path: str | Path, device: str = "auto") -> ModelLoadRe
     try:
         import torch
 
-        from facerig.models.mlp import FaceRigMLP
+        from facerig.models.gru import FaceRigGRU
 
         mtime = checkpoint_path.stat().st_mtime
         device_str = _normalize_device(device)
@@ -90,10 +97,17 @@ def load_checkpoint_model(path: str | Path, device: str = "auto") -> ModelLoadRe
         # Fresh load
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
         model_config = checkpoint.get("model_config", {})
-        model = FaceRigMLP(
+        if model_config.get("model_type") != "gru":
+            return ModelLoadResult(None, checkpoint, "Checkpoint is not a GRU model")
+
+        model = FaceRigGRU(
             input_size=int(model_config.get("input_size", 35)),
             hidden_size=int(model_config.get("hidden_size", 64)),
             output_size=int(model_config.get("output_size", 24)),
+            max_step=float(model_config.get("max_step", 0.05)),
+            reference_dt=float(model_config.get("reference_dt", 0.05)),
+            warmup_steps=int(model_config.get("warmup_steps", 10)),
+            input_layout=model_config.get("input_layout"),
         )
         model.load_state_dict(checkpoint["model_state_dict"])
 
@@ -122,8 +136,13 @@ def _normalize_device(device: str) -> str:
     return normalized
 
 
-def run_inference(model: "FaceRigMLP", input_vector: np.ndarray) -> np.ndarray:
-    """Run one model step and apply output constraints."""
+def run_inference(
+    model: "FaceRigGRU",
+    input_vector: np.ndarray,
+    hidden: "torch.Tensor | None" = None,
+    steps_since_reset: int = 0,
+) -> InferenceRunResult:
+    """Run one GRU model step and return the new hidden state."""
 
     import torch
 
@@ -131,8 +150,11 @@ def run_inference(model: "FaceRigMLP", input_vector: np.ndarray) -> np.ndarray:
     device = next(model.parameters()).device
     with torch.no_grad():
         tensor = torch.from_numpy(vector).unsqueeze(0).to(device)
-        output = model(tensor).squeeze(0).cpu().numpy().astype(np.float32)
-    return apply_constraints(output)
+        if hidden is not None:
+            hidden = hidden.to(device)
+        result = model(tensor, hidden, steps_since_reset=steps_since_reset)
+        output = result.next_face.squeeze(0).cpu().numpy().astype(np.float32)
+    return InferenceRunResult(output=output, hidden=result.hidden.detach())
 
 
 def blendshape_rows(values: np.ndarray) -> list[dict[str, float | str]]:

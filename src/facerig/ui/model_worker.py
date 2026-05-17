@@ -24,6 +24,9 @@ import numpy as np
 from facerig.ui.inference import load_checkpoint_model, run_inference
 
 
+HIDDEN_STATE_TTL_SECONDS = 10.0
+
+
 def _collect_model_metrics(model) -> dict:
     device_type = "cpu"
     weights_mb = 0.0
@@ -82,6 +85,7 @@ def _device_status(device: str) -> dict:
 
 def _worker_loop(req_q: mp.Queue, res_q: mp.Queue, parent_pid: int) -> None:
     next_parent_check = 0.0
+    hidden_states: dict[tuple[str, str, str], dict[str, Any]] = {}
     while True:
         now = time.perf_counter()
         if now >= next_parent_check:
@@ -112,7 +116,31 @@ def _worker_loop(req_q: mp.Queue, res_q: mp.Queue, parent_pid: int) -> None:
                     continue
 
                 input_vec = np.asarray(req["input_vector"], dtype=np.float32)
-                output = run_inference(load_result.model, input_vec)
+                stream_id = str(req["stream_id"])
+                key = _hidden_key(req["checkpoint_path"], req["device"], stream_id)
+                checkpoint_mtime = Path(req["checkpoint_path"]).resolve().stat().st_mtime
+                state = hidden_states.get(key)
+                expired = bool(state and now - float(state["last_seen"]) > HIDDEN_STATE_TTL_SECONDS)
+                reset = bool(req.get("reset_state")) or expired or (
+                    bool(state) and float(state["checkpoint_mtime"]) != checkpoint_mtime
+                )
+                if reset:
+                    hidden_states.pop(key, None)
+                    state = None
+
+                inference = run_inference(
+                    load_result.model,
+                    input_vec,
+                    hidden=None if state is None else state["hidden"],
+                    steps_since_reset=0 if state is None else int(state["steps_since_reset"]),
+                )
+                hidden_states[key] = {
+                    "hidden": inference.hidden,
+                    "last_seen": now,
+                    "checkpoint_mtime": checkpoint_mtime,
+                    "steps_since_reset": 1 if state is None else int(state["steps_since_reset"]) + 1,
+                }
+                output = inference.output
                 elapsed = (time.perf_counter() - start) * 1000.0
 
                 metrics = _collect_model_metrics(load_result.model)
@@ -158,13 +186,20 @@ def _benchmark_model(
         raise RuntimeError(load_result.message)
 
     input_vec = np.zeros(35, dtype=np.float32)
+    input_vec[int(load_result.model.input_layout["delta_time_index"])] = float(load_result.model.reference_dt)
+    hidden = None
+    steps = 0
     for _ in range(warmup):
-        run_inference(load_result.model, input_vec)
+        result = run_inference(load_result.model, input_vec, hidden, steps)
+        hidden = result.hidden
+        steps += 1
 
     start_wall = time.perf_counter()
     start_cpu = time.process_time()
     for _ in range(iterations):
-        run_inference(load_result.model, input_vec)
+        result = run_inference(load_result.model, input_vec, hidden, steps)
+        hidden = result.hidden
+        steps += 1
     cpu_ms = (time.process_time() - start_cpu) * 1000.0
     wall_ms = (time.perf_counter() - start_wall) * 1000.0
 
@@ -192,6 +227,10 @@ def _benchmark_model(
         "torch_threads": torch_threads,
         "torch_interop_threads": torch_interop_threads,
     }
+
+
+def _hidden_key(checkpoint_path: str, device: str, stream_id: str) -> tuple[str, str, str]:
+    return (str(Path(checkpoint_path).resolve()), str(device), stream_id)
 
 
 def _process_is_alive(pid: int) -> bool:
@@ -257,13 +296,22 @@ class ModelWorker:
                 self._process.kill()
                 self._process.join(timeout=1.0)
 
-    def infer(self, checkpoint_path: str, input_vector: Any, device: str) -> dict:
+    def infer(
+        self,
+        checkpoint_path: str,
+        input_vector: Any,
+        device: str,
+        stream_id: str,
+        reset_state: bool = False,
+    ) -> dict:
         return self._request(
             {
                 "type": "infer",
                 "checkpoint_path": checkpoint_path,
                 "input_vector": np.asarray(input_vector, dtype=np.float32).tolist(),
                 "device": device,
+                "stream_id": stream_id,
+                "reset_state": reset_state,
             }
         )
 

@@ -13,7 +13,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from facerig.models.mlp import FaceRigMLP
+from facerig.models.gru import FaceRigGRU
 from facerig.ui.inference import (
     build_input_vector,
     default_emotion_values,
@@ -47,15 +47,11 @@ class UIInferenceTests(unittest.TestCase):
     def test_model_load_and_inference(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             checkpoint_path = Path(tmp) / "model.pt"
-            model = FaceRigMLP()
+            model = FaceRigGRU()
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
-                    "model_config": {
-                        "input_size": 35,
-                        "hidden_size": 64,
-                        "output_size": 24,
-                    },
+                    "model_config": model.config_dict(),
                 },
                 checkpoint_path,
             )
@@ -71,7 +67,8 @@ class UIInferenceTests(unittest.TestCase):
                 time_since_last_emotion_update=0.0,
                 style_values=default_style_values(),
             )
-            output = run_inference(result.model, vector)
+            inference = run_inference(result.model, vector)
+            output = inference.output
 
         self.assertEqual(output.shape, (24,))
         self.assertTrue(np.all(output >= 0.0))

@@ -173,7 +173,7 @@ def _generate_sequence(
         current = apply_micro_motion(current, frame_id, fps, micro_phase, rng, temperature)
         current = apply_constraints(current)
 
-        delta_time_normalized = np.clip(delta_time / 0.1, 0.0, 1.0)
+        delta_time_normalized = np.clip(delta_time, 0.0, 1.0)
         time_since_update_normalized = np.clip(time_since_update / 5.0, 0.0, 1.0)
         time_values = np.asarray(
             [delta_time_normalized, time_since_update_normalized], dtype=np.float32

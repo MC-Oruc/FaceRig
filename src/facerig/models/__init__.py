@@ -1,5 +1,5 @@
 """Model definitions and shared model metadata."""
 
-from facerig.models.mlp import FaceRigMLP
+from facerig.models.gru import FaceRigGRU
 
-__all__ = ["FaceRigMLP"]
+__all__ = ["FaceRigGRU"]

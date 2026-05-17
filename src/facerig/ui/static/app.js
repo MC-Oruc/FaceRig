@@ -8,6 +8,8 @@ const state = {
   inferenceFps: 12,
   renderFps: 30,
   hiddenTabMode: "pause",
+  streamId: "ui-preview",
+  resetNextInference: true,
   style: [0.5, 0.5],
   frame: 0,
   playing: false,
@@ -266,6 +268,7 @@ async function chooseDevice(next) {
   setDeviceState(device);
   toggleDeviceMenu(false);
   state.telemetrySmooth = null;
+  state.resetNextInference = true;
   if (!state.playing) {
     await inferStep();
   }
@@ -510,6 +513,7 @@ function setupButtons() {
     state.frame = 0;
     state.timeSinceUpdate = 0;
     state.telemetrySmooth = null;
+    state.resetNextInference = true;
     await inferStep();
   });
   on("playBtn", "click", () => {
@@ -599,12 +603,15 @@ async function inferStep() {
   const start = performance.now();
   try {
     const result = await inferRequest({
+      stream_id: state.streamId,
       emotion_values: state.emotion,
       previous_blendshape: state.previous,
       delta_time: state.deltaTime,
       time_since_last_emotion_update: state.timeSinceUpdate,
       style_values: state.style,
+      reset_state: state.resetNextInference,
     });
+    state.resetNextInference = false;
     const rtt = performance.now() - start;
     state.previous = result.blendshape_values;
     state.frame += 1;
@@ -951,11 +958,18 @@ function renderDiagnosis(diag) {
     const m = diag.metrics;
     const cells = [];
     if (m.loss_gap_ratio != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Gap Ratio</span><span class="dm-value">${Number(m.loss_gap_ratio).toFixed(2)}x</span></div>`);
+    if (m.current_val_to_target != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Val / Target</span><span class="dm-value">${Number(m.current_val_to_target).toFixed(2)}x</span></div>`);
+    if (m.best_val_to_target != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Best / Target</span><span class="dm-value">${Number(m.best_val_to_target).toFixed(2)}x</span></div>`);
     if (m.loss_gap != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Loss Gap</span><span class="dm-value">${Number(m.loss_gap).toFixed(6)}</span></div>`);
     if (m.train_loss_trend) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Train Trend</span><span class="dm-value">${escapeHtml(m.train_loss_trend)}</span></div>`);
     if (m.val_loss_trend) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Val Trend</span><span class="dm-value">${escapeHtml(m.val_loss_trend)}</span></div>`);
     if (m.best_val_loss != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Best Val</span><span class="dm-value">${Number(m.best_val_loss).toExponential(3)}</span></div>`);
-    if (m.epoch_count != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Epochs</span><span class="dm-value">${m.epoch_count}</span></div>`);
+    if (m.completed_epochs != null && m.total_epochs != null) {
+      cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Epochs</span><span class="dm-value">${m.completed_epochs}/${m.total_epochs}</span></div>`);
+    } else if (m.epoch_count != null) {
+      cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Epochs</span><span class="dm-value">${m.epoch_count}</span></div>`);
+    }
+    if (m.stop_reason) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Stop</span><span class="dm-value">${escapeHtml(stopReasonLabel(m.stop_reason))}</span></div>`);
 
     if (cells.length > 0) {
       metricsHtml = `<div class="diagnosis-metrics-grid">${cells.join("")}</div>`;

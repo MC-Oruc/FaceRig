@@ -42,11 +42,13 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class InferenceRequest(BaseModel):
+    stream_id: str
     emotion_values: list[float] = Field(default_factory=lambda: default_emotion_values().tolist())
     previous_blendshape: list[float] = Field(default_factory=lambda: [0.0] * len(BLENDSHAPE_NAMES))
     delta_time: float = 1.0 / 30.0
     time_since_last_emotion_update: float = 0.0
     style_values: list[float] = Field(default_factory=lambda: default_style_values().tolist())
+    reset_state: bool = False
 
 
 class TrainingRequest(BaseModel):
@@ -139,6 +141,12 @@ class TrainingJobState:
                 val = getattr(self.config, field_name, None)
                 if val is not None:
                     config_dict[field_name] = val
+            config_dict["epochs"] = getattr(self.config, "epochs", None)
+        config_dict["completed_epochs"] = len(history)
+        config_dict["run_status"] = self.status
+        if self.metrics:
+            for field_name in ("stopped", "early_stopped", "stop_reason"):
+                config_dict[field_name] = self.metrics.get(field_name)
         return diagnosis_to_dict(evaluate_training(history, config_dict))
 
     def _snapshot_unlocked(self) -> dict:
@@ -300,7 +308,13 @@ def _run_inference(request: InferenceRequest) -> dict:
         np.asarray(request.style_values, dtype=np.float32),
     )
 
-    result = model_worker().infer(str(paths["checkpoint"]), input_vector, selected_device())
+    result = model_worker().infer(
+        str(paths["checkpoint"]),
+        input_vector,
+        selected_device(),
+        request.stream_id,
+        request.reset_state,
+    )
     if not result.get("ok"):
         raise RuntimeError(result.get("error", "Inference failed"))
 
@@ -387,6 +401,12 @@ def diagnosis() -> dict:
                     val = getattr(training_job.config, field_name, None)
                     if val is not None:
                         config_dict[field_name] = val
+                config_dict["epochs"] = getattr(training_job.config, "epochs", None)
+            config_dict["completed_epochs"] = len(history)
+            config_dict["run_status"] = training_job.status
+            if training_job.metrics:
+                for field_name in ("stopped", "early_stopped", "stop_reason"):
+                    config_dict[field_name] = training_job.metrics.get(field_name)
         result = evaluate_training(history, config_dict)
         return diagnosis_to_dict(result)
 
@@ -399,13 +419,19 @@ def diagnosis() -> dict:
     if len(saved_history) < 2:
         return {"overall_status": "insufficient_data", "summary": "Insufficient epoch data in saved metrics.", "diagnoses": [], "metrics": {"epoch_count": len(saved_history)}}
 
-    training_config = _load_config().get("training", {})
+    training_config = saved.get("training_config") or _load_config().get("training", {})
     config_dict = {
         "target_val_loss": float(training_config.get("target_val_loss", 0.0004)),
         "target_train_loss": float(training_config.get("target_train_loss", 0.00025)),
         "divergence_loss": float(training_config.get("divergence_loss", 0.25)),
         "overfit_gap_ratio": float(training_config.get("overfit_gap_ratio", 4.0)),
         "early_stopping_patience": int(training_config.get("early_stopping_patience", 12)),
+        "epochs": saved.get("epochs"),
+        "completed_epochs": saved.get("completed_epochs"),
+        "stopped": saved.get("stopped"),
+        "early_stopped": saved.get("early_stopped"),
+        "stop_reason": saved.get("stop_reason"),
+        "run_status": "saved",
     }
     result = evaluate_training(saved_history, config_dict)
     payload = diagnosis_to_dict(result)
@@ -436,6 +462,15 @@ def train_start(request: TrainingRequest) -> dict:
         input_size=int(model_config.get("input_size", 35)),
         hidden_size=int(model_config.get("hidden_size", 64)),
         output_size=int(model_config.get("output_size", 24)),
+        max_step=float(model_config.get("max_step", 0.05)),
+        reference_dt=float(model_config.get("reference_dt", 0.05)),
+        warmup_steps=int(model_config.get("warmup_steps", 10)),
+        sequence_window=int(training_config.get("sequence_window", 128)),
+        sequence_stride=int(training_config.get("sequence_stride", 64)),
+        final_teacher_forcing_ratio=float(
+            training_config.get("final_teacher_forcing_ratio", 0.25)
+        ),
+        warmup_loss_steps=int(training_config.get("warmup_loss_steps", 4)),
         epochs=int(request.epochs),
         batch_size=int(request.batch_size),
         learning_rate=float(request.learning_rate),
@@ -624,10 +659,10 @@ def _paths_from_config(config: dict) -> dict[str, Path]:
         "synthetic_metadata": _project_path(
             synthetic_config.get("metadata_path", "data/synthetic/synthetic_face_rig_metadata.json")
         ),
-        "checkpoint": _project_path(export_config.get("checkpoint_path", "models/facerig_mlp.pt")),
-        "onnx": _project_path(export_config.get("onnx_path", "models/facerig_mlp.onnx")),
+        "checkpoint": _project_path(export_config.get("checkpoint_path", "models/facerig_gru.pt")),
+        "onnx": _project_path(export_config.get("onnx_path", "models/facerig_gru.onnx")),
         "metrics": _project_path(
-            training_config.get("metrics_path", "models/facerig_mlp_training_metrics.json")
+            training_config.get("metrics_path", "models/facerig_gru_training_metrics.json")
         ),
     }
 
@@ -637,10 +672,11 @@ def _project_path(value: str | Path) -> Path:
     return path if path.is_absolute() else ROOT / path
 
 
-def _load_config(path: Path = CONFIG_PATH) -> dict:
-    if not path.exists():
+def _load_config(path: Path | None = None) -> dict:
+    config_path = CONFIG_PATH if path is None else path
+    if not config_path.exists():
         return {}
-    with path.open("r", encoding="utf-8") as file:
+    with config_path.open("r", encoding="utf-8") as file:
         return yaml.safe_load(file) or {}
 
 

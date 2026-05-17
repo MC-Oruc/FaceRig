@@ -1,4 +1,4 @@
-"""Model training entry point for the face-rig MLP."""
+"""Model training entry point for the face-rig GRU."""
 
 from __future__ import annotations
 
@@ -16,18 +16,25 @@ from torch.utils.data import DataLoader, Subset
 import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
-from facerig.models.mlp import FaceRigMLP
-from facerig.training.data import load_npz_dataset, split_indices
+from facerig.models.gru import DEFAULT_INPUT_LAYOUT, FaceRigGRU
+from facerig.training.data import load_sequence_npz_dataset, split_indices
 
 
 @dataclass(frozen=True)
 class TrainingRunConfig:
     data_path: Path = Path("data/synthetic/synthetic_face_rig.npz")
-    checkpoint_path: Path = Path("models/facerig_mlp.pt")
-    metrics_path: Path = Path("models/facerig_mlp_training_metrics.json")
+    checkpoint_path: Path = Path("models/facerig_gru.pt")
+    metrics_path: Path = Path("models/facerig_gru_training_metrics.json")
     input_size: int = 35
     hidden_size: int = 64
     output_size: int = 24
+    max_step: float = 0.05
+    reference_dt: float = 0.05
+    warmup_steps: int = 10
+    sequence_window: int = 128
+    sequence_stride: int = 64
+    final_teacher_forcing_ratio: float = 0.25
+    warmup_loss_steps: int = 4
     epochs: int = 50
     batch_size: int = 256
     learning_rate: float = 0.001
@@ -62,10 +69,10 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
     export_config = config_data.get("export", {})
 
     data_path = Path(args.data or synthetic_config.get("output_path", "data/synthetic/synthetic_face_rig.npz"))
-    checkpoint_path = Path(args.checkpoint or export_config.get("checkpoint_path", "models/facerig_mlp.pt"))
+    checkpoint_path = Path(args.checkpoint or export_config.get("checkpoint_path", "models/facerig_gru.pt"))
     metrics_path = Path(
         args.metrics
-        or training_config.get("metrics_path", "models/facerig_mlp_training_metrics.json")
+        or training_config.get("metrics_path", "models/facerig_gru_training_metrics.json")
     )
 
     return TrainingRunConfig(
@@ -75,6 +82,13 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         input_size=int(model_config.get("input_size", 35)),
         hidden_size=int(model_config.get("hidden_size", 64)),
         output_size=int(model_config.get("output_size", 24)),
+        max_step=float(model_config.get("max_step", 0.05)),
+        reference_dt=float(model_config.get("reference_dt", 0.05)),
+        warmup_steps=int(model_config.get("warmup_steps", 10)),
+        sequence_window=int(training_config.get("sequence_window", 128)),
+        sequence_stride=int(training_config.get("sequence_stride", 64)),
+        final_teacher_forcing_ratio=float(training_config.get("final_teacher_forcing_ratio", 0.25)),
+        warmup_loss_steps=int(training_config.get("warmup_loss_steps", 4)),
         epochs=int(args.epochs or training_config.get("epochs", 50)),
         batch_size=int(args.batch_size or training_config.get("batch_size", 256)),
         learning_rate=float(args.lr or training_config.get("learning_rate", 0.001)),
@@ -103,13 +117,19 @@ def train_model(
     stop_event: threading.Event | None = None,
     pause_event: threading.Event | None = None,
 ) -> dict:
-    """Train the MLP and save checkpoint + metrics."""
+    """Train the GRU model and save checkpoint + metrics."""
 
     torch.manual_seed(config.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(config.seed)
     device = resolve_device(config.device)
-    bundle = load_npz_dataset(config.data_path, config.input_size, config.output_size)
+    bundle = load_sequence_npz_dataset(
+        config.data_path,
+        config.input_size,
+        config.output_size,
+        config.sequence_window,
+        config.sequence_stride,
+    )
     train_indices, val_indices = split_indices(len(bundle.dataset), config.validation_split, config.seed)
     loader_generator = torch.Generator().manual_seed(config.seed)
 
@@ -127,8 +147,15 @@ def train_model(
         num_workers=config.num_workers,
     )
 
-    model = FaceRigMLP(config.input_size, config.hidden_size, config.output_size).to(device)
-    loss_fn = nn.MSELoss()
+    model = FaceRigGRU(
+        input_size=config.input_size,
+        hidden_size=config.hidden_size,
+        output_size=config.output_size,
+        max_step=config.max_step,
+        reference_dt=config.reference_dt,
+        warmup_steps=config.warmup_steps,
+        input_layout=DEFAULT_INPUT_LAYOUT,
+    ).to(device)
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=config.learning_rate,
@@ -161,12 +188,23 @@ def train_model(
             stop_reason = "aborted"
             break
 
-        train_loss = _train_epoch(model, train_loader, loss_fn, optimizer, device, stop_event, pause_event)
+        teacher_forcing_ratio = _teacher_forcing_ratio(epoch, config)
+        train_loss = _train_epoch(
+            model,
+            train_loader,
+            optimizer,
+            device,
+            epoch,
+            config,
+            teacher_forcing_ratio,
+            stop_event,
+            pause_event,
+        )
         if stop_event is not None and stop_event.is_set():
             stopped = True
             stop_reason = "aborted"
 
-        val_loss = _evaluate(model, val_loader, loss_fn, device)
+        val_loss = _evaluate(model, val_loader, device, config)
         elapsed_seconds = time.perf_counter() - run_started_at
         avg_epoch_seconds = elapsed_seconds / max(1, epoch)
         remaining_seconds = avg_epoch_seconds * max(0, config.epochs - epoch)
@@ -176,6 +214,7 @@ def train_model(
             "train_loss": train_loss,
             "val_loss": val_loss,
             "best_val_loss": min(best_val_loss, val_loss),
+            "teacher_forcing_ratio": teacher_forcing_ratio,
             "stopped": stopped,
             "elapsed_seconds": elapsed_seconds,
             "eta_seconds": remaining_seconds,
@@ -192,7 +231,10 @@ def train_model(
             stale_epochs += 1
 
         if _should_log(epoch, config):
-            print(f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}")
+            print(
+                f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f} "
+                f"teacher_forcing={teacher_forcing_ratio:.3f}"
+            )
 
         if progress_callback is not None:
             progress_callback({"event": "epoch", **row})
@@ -215,6 +257,7 @@ def train_model(
         metrics = {
             "data_path": str(config.data_path),
             "device": str(device),
+            "training_config": _serializable_config(config),
             "epochs": config.epochs,
             "completed_epochs": 0,
             "train_size": len(train_indices),
@@ -231,6 +274,7 @@ def train_model(
         metrics = {
             "data_path": str(config.data_path),
             "device": str(device),
+            "training_config": _serializable_config(config),
             "epochs": config.epochs,
             "completed_epochs": len(history),
             "train_size": len(train_indices),
@@ -245,11 +289,7 @@ def train_model(
         }
     checkpoint = {
         "model_state_dict": model.cpu().state_dict(),
-        "model_config": {
-            "input_size": config.input_size,
-            "hidden_size": config.hidden_size,
-            "output_size": config.output_size,
-        },
+        "model_config": model.config_dict(),
         "training_config": _serializable_config(config),
         "metrics": metrics,
         "emotion_names": EMOTION_NAMES,
@@ -282,31 +322,189 @@ def resolve_device(requested: str) -> torch.device:
 
 
 def _train_epoch(
-    model: FaceRigMLP,
+    model: FaceRigGRU,
     loader: DataLoader,
-    loss_fn: nn.Module,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
+    epoch: int,
+    config: TrainingRunConfig,
+    teacher_forcing_ratio: float,
     stop_event: threading.Event | None = None,
     pause_event: threading.Event | None = None,
 ) -> float:
     model.train()
     total_loss = 0.0
-    total_rows = 0
+    total_windows = 0
+    batch_generator = torch.Generator(device=device).manual_seed(config.seed + epoch)
     for x_batch, y_batch in loader:
         if _wait_if_paused(pause_event, stop_event):
             break
         x_batch = x_batch.to(device)
         y_batch = y_batch.to(device)
         optimizer.zero_grad(set_to_none=True)
-        predictions = model(x_batch)
-        loss = loss_fn(predictions, y_batch)
+        loss = _sequence_loss(
+            model,
+            x_batch,
+            y_batch,
+            config,
+            teacher_forcing_ratio=teacher_forcing_ratio,
+            batch_generator=batch_generator,
+        )
         loss.backward()
         optimizer.step()
         batch_size = x_batch.shape[0]
         total_loss += float(loss.detach().cpu()) * batch_size
-        total_rows += batch_size
-    return total_loss / max(1, total_rows)
+        total_windows += batch_size
+    return total_loss / max(1, total_windows)
+
+
+@torch.no_grad()
+def _evaluate(
+    model: FaceRigGRU,
+    loader: DataLoader,
+    device: torch.device,
+    config: TrainingRunConfig,
+) -> float:
+    model.eval()
+    total_loss = 0.0
+    total_windows = 0
+    for x_batch, y_batch in loader:
+        x_batch = x_batch.to(device)
+        y_batch = y_batch.to(device)
+        loss = _sequence_loss(
+            model,
+            x_batch,
+            y_batch,
+            config,
+            teacher_forcing_ratio=0.0,
+            batch_generator=None,
+        )
+        batch_size = x_batch.shape[0]
+        total_loss += float(loss.detach().cpu()) * batch_size
+        total_windows += batch_size
+    return total_loss / max(1, total_windows)
+
+
+def _sequence_loss(
+    model: FaceRigGRU,
+    x_batch: torch.Tensor,
+    y_batch: torch.Tensor,
+    config: TrainingRunConfig,
+    teacher_forcing_ratio: float,
+    batch_generator: torch.Generator | None,
+) -> torch.Tensor:
+    batch_size, sequence_length, _ = x_batch.shape
+    hidden = model.initial_hidden(batch_size, x_batch.device, x_batch.dtype)
+    previous_slice = _previous_face_slice(model)
+    predictions: list[torch.Tensor] = []
+    previous_inputs: list[torch.Tensor] = []
+    raw_nexts: list[torch.Tensor] = []
+    previous_prediction: torch.Tensor | None = None
+
+    for timestep in range(sequence_length):
+        x_step = x_batch[:, timestep, :].clone()
+        if timestep > 0 and previous_prediction is not None:
+            if teacher_forcing_ratio <= 0.0:
+                x_step[:, previous_slice] = previous_prediction.detach()
+            elif teacher_forcing_ratio < 1.0:
+                random_values = torch.rand(
+                    (batch_size, 1),
+                    device=x_batch.device,
+                    generator=batch_generator,
+                    dtype=x_batch.dtype,
+                )
+                use_model = random_values > teacher_forcing_ratio
+                x_step[:, previous_slice] = torch.where(
+                    use_model,
+                    previous_prediction.detach(),
+                    x_step[:, previous_slice],
+                )
+
+        output = model(x_step, hidden, steps_since_reset=timestep)
+        hidden = output.hidden
+        previous_prediction = output.next_face
+        predictions.append(output.next_face)
+        previous_inputs.append(x_step[:, previous_slice])
+        raw_nexts.append(output.raw_next)
+
+    pred = torch.stack(predictions, dim=1)
+    prev = torch.stack(previous_inputs, dim=1)
+    raw_next = torch.stack(raw_nexts, dim=1)
+    weights = _timestep_weights(
+        sequence_length,
+        config.warmup_loss_steps,
+        device=x_batch.device,
+        dtype=x_batch.dtype,
+    ).view(1, sequence_length, 1)
+
+    pose_loss = _weighted_mse(pred, y_batch, weights)
+    delta_loss = _weighted_mse(pred - prev, y_batch - prev, weights)
+    velocity_loss = torch.zeros((), device=x_batch.device, dtype=x_batch.dtype)
+    if sequence_length >= 2:
+        velocity_loss = _weighted_mse(
+            pred[:, 1:, :] - pred[:, :-1, :],
+            y_batch[:, 1:, :] - y_batch[:, :-1, :],
+            weights[:, 1:, :],
+        )
+    jerk_loss = torch.zeros((), device=x_batch.device, dtype=x_batch.dtype)
+    if sequence_length >= 3:
+        jerk_loss = _weighted_mse(
+            pred[:, 2:, :] - 2.0 * pred[:, 1:-1, :] + pred[:, :-2, :],
+            y_batch[:, 2:, :] - 2.0 * y_batch[:, 1:-1, :] + y_batch[:, :-2, :],
+            weights[:, 2:, :],
+        )
+    range_loss = _weighted_mean(
+        torch.relu(raw_next - 1.0).square() + torch.relu(-raw_next).square(),
+        weights,
+    )
+
+    return (
+        pose_loss
+        + 0.2 * delta_loss
+        + 0.05 * velocity_loss
+        + 0.02 * jerk_loss
+        + 0.01 * range_loss
+    )
+
+
+def _teacher_forcing_ratio(epoch: int, config: TrainingRunConfig) -> float:
+    if config.epochs <= 1:
+        return config.final_teacher_forcing_ratio
+    progress = (epoch - 1) / max(1, config.epochs - 1)
+    final = float(max(0.0, min(1.0, config.final_teacher_forcing_ratio)))
+    if progress <= 0.3:
+        return 1.0
+    if progress >= 0.8:
+        return final
+    local = (progress - 0.3) / 0.5
+    return 1.0 + (final - 1.0) * local
+
+
+def _previous_face_slice(model: FaceRigGRU) -> slice:
+    start = int(model.input_layout["previous_face_start"])
+    size = int(model.input_layout["previous_face_size"])
+    return slice(start, start + size)
+
+
+def _timestep_weights(
+    sequence_length: int,
+    warmup_loss_steps: int,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    weights = torch.ones(sequence_length, device=device, dtype=dtype)
+    if warmup_loss_steps > 0:
+        weights[: min(sequence_length, warmup_loss_steps)] = 0.5
+    return weights
+
+
+def _weighted_mse(values: torch.Tensor, targets: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+    return _weighted_mean((values - targets).square(), weights)
+
+
+def _weighted_mean(values: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+    expanded = weights.expand_as(values)
+    return (values * expanded).sum() / expanded.sum().clamp_min(1.0)
 
 
 def _wait_if_paused(
@@ -344,33 +542,12 @@ def _automatic_stop_reason(
     return None
 
 
-@torch.no_grad()
-def _evaluate(
-    model: FaceRigMLP,
-    loader: DataLoader,
-    loss_fn: nn.Module,
-    device: torch.device,
-) -> float:
-    model.eval()
-    total_loss = 0.0
-    total_rows = 0
-    for x_batch, y_batch in loader:
-        x_batch = x_batch.to(device)
-        y_batch = y_batch.to(device)
-        predictions = model(x_batch)
-        loss = loss_fn(predictions, y_batch)
-        batch_size = x_batch.shape[0]
-        total_loss += float(loss.detach().cpu()) * batch_size
-        total_rows += batch_size
-    return total_loss / max(1, total_rows)
-
-
 def _should_log(epoch: int, config: TrainingRunConfig) -> bool:
     return epoch == 1 or epoch == config.epochs or epoch % max(1, config.log_interval) == 0
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train the face-rig MLP.")
+    parser = argparse.ArgumentParser(description="Train the face-rig GRU.")
     parser.add_argument("--config", default="configs/train_config.yaml")
     parser.add_argument("--data", default=None)
     parser.add_argument("--checkpoint", default=None)

@@ -2,6 +2,15 @@ model:
   input_size: 35
   hidden_size: 64
   output_size: 24
+  model_type: gru
+  max_step: 0.05
+  reference_dt: 0.05
+  warmup_steps: 10
+  input_layout:
+    previous_face_start: 7
+    previous_face_size: 24
+    delta_time_index: 31
+    time_since_update_index: 32
 
 data:
   synthetic_frame_count: 50000
@@ -21,6 +30,10 @@ synthetic:
 training:
   batch_size: 256
   epochs: 50
+  sequence_window: 128
+  sequence_stride: 64
+  final_teacher_forcing_ratio: 0.25
+  warmup_loss_steps: 4
   learning_rate: 0.001
   weight_decay: 0.0001
   validation_split: 0.1
@@ -35,9 +48,9 @@ training:
   target_train_loss: 0.00025
   divergence_loss: 0.25
   overfit_gap_ratio: 4.0
-  metrics_path: models/facerig_mlp_training_metrics.json
+  metrics_path: models/facerig_gru_training_metrics.json
 
 export:
-  checkpoint_path: models/facerig_mlp.pt
-  onnx_path: models/facerig_mlp.onnx
+  checkpoint_path: models/facerig_gru.pt
+  onnx_path: models/facerig_gru.onnx
   opset_version: 18

@@ -64,16 +64,51 @@ def evaluate_training(
     divergence_loss = float(config.get("divergence_loss", 0.25))
     overfit_gap_ratio = float(config.get("overfit_gap_ratio", 4.0))
     patience = int(config.get("early_stopping_patience", 12))
+    total_epochs = _optional_int(config.get("epochs") or config.get("total_epochs"))
+    completed_epochs = _optional_int(config.get("completed_epochs")) or len(valid_history)
+    stopped = _optional_bool(config.get("stopped"))
+    early_stopped = _optional_bool(config.get("early_stopped"))
+    run_status = str(config.get("run_status") or "").lower()
+    stop_reason = _stop_reason(history, config)
 
     train_losses = np.array([h["train_loss"] for h in valid_history], dtype=np.float64)
     val_losses = np.array([h["val_loss"] for h in valid_history], dtype=np.float64)
 
     diagnoses: list[Diagnosis] = []
+    diagnoses.extend(
+        _check_run_state(
+            total_epochs,
+            completed_epochs,
+            stopped,
+            early_stopped,
+            stop_reason,
+            run_status,
+        )
+    )
+    diagnoses.extend(_check_divergence(train_losses, val_losses, divergence_loss))
+    diagnoses.extend(
+        _check_target_progress(
+            train_losses,
+            val_losses,
+            target_train_loss,
+            target_val_loss,
+            total_epochs,
+            completed_epochs,
+            run_status,
+        )
+    )
+    diagnoses.extend(
+        _check_generalization_gap(
+            train_losses,
+            val_losses,
+            overfit_gap_ratio,
+            target_val_loss,
+        )
+    )
     diagnoses.extend(_check_overfit(train_losses, val_losses, overfit_gap_ratio))
     diagnoses.extend(_check_underfit(train_losses, val_losses, target_train_loss, target_val_loss))
     diagnoses.extend(_check_instability(train_losses, val_losses))
-    diagnoses.extend(_check_divergence(train_losses, val_losses, divergence_loss))
-    diagnoses.extend(_check_plateau(train_losses, val_losses, patience))
+    diagnoses.extend(_check_plateau(train_losses, val_losses, patience, target_val_loss))
     diagnoses.extend(_check_convergence(train_losses, val_losses, target_train_loss, target_val_loss))
     diagnoses.extend(_check_capacity(train_losses, val_losses))
 
@@ -100,6 +135,16 @@ def evaluate_training(
         "loss_gap_ratio": float(val_losses[-1] / max(train_losses[-1], 1e-10)),
         "train_loss_trend": _trend(train_losses).value,
         "val_loss_trend": _trend(val_losses).value,
+        "target_train_loss": target_train_loss,
+        "target_val_loss": target_val_loss,
+        "current_train_to_target": float(train_losses[-1] / max(target_train_loss, 1e-10)),
+        "current_val_to_target": float(val_losses[-1] / max(target_val_loss, 1e-10)),
+        "best_val_to_target": float(val_losses.min() / max(target_val_loss, 1e-10)),
+        "completed_epochs": completed_epochs,
+        "total_epochs": total_epochs,
+        "stopped": stopped,
+        "early_stopped": early_stopped,
+        "stop_reason": stop_reason,
     }
 
     return TrainingDiagnosis(
@@ -122,6 +167,46 @@ def _valid_loss_rows(history: list[dict[str, Any]]) -> list[dict[str, float]]:
             continue
         rows.append({"train_loss": train_loss, "val_loss": val_loss})
     return rows
+
+
+def _optional_int(value: Any) -> int | None:
+    try:
+        if value is None:
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"true", "1", "yes"}:
+            return True
+        if lowered in {"false", "0", "no"}:
+            return False
+    return None
+
+
+def _stop_reason(history: list[dict[str, Any]], config: dict[str, Any]) -> str | None:
+    reason = config.get("stop_reason")
+    if reason:
+        return str(reason)
+    for row in reversed(history):
+        row_reason = row.get("stop_reason")
+        if row_reason:
+            return str(row_reason)
+    return None
+
+
+def _run_is_active(run_status: str) -> bool:
+    return run_status in {"running", "stopping", "paused"}
 
 
 def _trend(values: np.ndarray, window: int = WINDOW_SHORT) -> Trend:
@@ -158,6 +243,191 @@ def _gap_ratio(train_losses: np.ndarray, val_losses: np.ndarray) -> float:
     if t < 1e-10:
         return 0.0
     return float(val_losses[-1] / t)
+
+
+def _check_run_state(
+    total_epochs: int | None,
+    completed_epochs: int,
+    stopped: bool | None,
+    early_stopped: bool | None,
+    stop_reason: str | None,
+    run_status: str,
+) -> list[Diagnosis]:
+    results: list[Diagnosis] = []
+    active = _run_is_active(run_status)
+    automatic_reasons = {
+        "target_val_loss",
+        "target_train_loss",
+        "divergence_loss",
+        "plateau",
+        "overfit_gap",
+    }
+
+    if stop_reason == "aborted":
+        results.append(
+            Diagnosis(
+                severity=Severity.WARNING,
+                label="aborted_run",
+                message="Training was aborted. Treat this as an incomplete run, not a final model result.",
+                confidence=0.95,
+                metrics={
+                    "completed_epochs": completed_epochs,
+                    "total_epochs": total_epochs,
+                },
+            )
+        )
+        return results
+
+    incomplete = (
+        not active
+        and total_epochs is not None
+        and completed_epochs < total_epochs
+        and not early_stopped
+        and stop_reason not in automatic_reasons
+    )
+    if incomplete or (stopped is True and stop_reason is None and not early_stopped):
+        results.append(
+            Diagnosis(
+                severity=Severity.WARNING,
+                label="incomplete_run",
+                message=(
+                    f"Training ended before the planned epoch count "
+                    f"({completed_epochs}/{total_epochs or '?'}). Do not read this as a completed run."
+                ),
+                confidence=0.85,
+                metrics={
+                    "completed_epochs": completed_epochs,
+                    "total_epochs": total_epochs,
+                    "stop_reason": stop_reason,
+                },
+            )
+        )
+
+    return results
+
+
+def _check_target_progress(
+    train_losses: np.ndarray,
+    val_losses: np.ndarray,
+    target_train: float,
+    target_val: float,
+    total_epochs: int | None,
+    completed_epochs: int,
+    run_status: str,
+) -> list[Diagnosis]:
+    n = len(train_losses)
+    if n < MIN_EPOCHS:
+        return []
+
+    current_train = float(train_losses[-1])
+    current_val = float(val_losses[-1])
+    best_val = float(val_losses.min())
+    train_ratio = current_train / max(target_train, 1e-10)
+    current_val_ratio = current_val / max(target_val, 1e-10)
+    best_val_ratio = best_val / max(target_val, 1e-10)
+    val_trend = _trend(val_losses)
+    run_complete = (
+        not _run_is_active(run_status)
+        and total_epochs is not None
+        and completed_epochs >= total_epochs
+    )
+
+    if best_val <= target_val:
+        return []
+
+    results: list[Diagnosis] = []
+    if run_complete and best_val_ratio > 1.5:
+        results.append(
+            Diagnosis(
+                severity=Severity.WARNING,
+                label="target_not_reached",
+                message=(
+                    f"Training completed, but validation did not reach target "
+                    f"({best_val:.6f} > {target_val:.6f}, {best_val_ratio:.1f}x)."
+                ),
+                confidence=0.9,
+                metrics={
+                    "best_val": round(best_val, 6),
+                    "target_val": target_val,
+                    "best_val_to_target": round(best_val_ratio, 3),
+                    "train_to_target": round(train_ratio, 3),
+                },
+            )
+        )
+    elif n >= 5 and current_val_ratio >= 5.0:
+        results.append(
+            Diagnosis(
+                severity=Severity.WARNING,
+                label="validation_above_target",
+                message=(
+                    f"Validation loss is still far above target "
+                    f"({current_val:.6f} vs {target_val:.6f}, {current_val_ratio:.1f}x)."
+                ),
+                confidence=0.8 if val_trend == Trend.DECREASING else 0.9,
+                metrics={
+                    "current_val": round(current_val, 6),
+                    "target_val": target_val,
+                    "current_val_to_target": round(current_val_ratio, 3),
+                    "val_trend": val_trend.value,
+                },
+            )
+        )
+    elif run_complete and best_val_ratio > 1.0:
+        results.append(
+            Diagnosis(
+                severity=Severity.INFO,
+                label="near_target_miss",
+                message=(
+                    f"Validation missed target slightly "
+                    f"({best_val:.6f} > {target_val:.6f})."
+                ),
+                confidence=0.7,
+                metrics={
+                    "best_val": round(best_val, 6),
+                    "target_val": target_val,
+                    "best_val_to_target": round(best_val_ratio, 3),
+                },
+            )
+        )
+
+    return results
+
+
+def _check_generalization_gap(
+    train_losses: np.ndarray,
+    val_losses: np.ndarray,
+    overfit_gap_ratio: float,
+    target_val: float,
+) -> list[Diagnosis]:
+    n = len(train_losses)
+    if n < MIN_EPOCHS:
+        return []
+
+    current_gap = _gap_ratio(train_losses, val_losses)
+    current_val = float(val_losses[-1])
+    if current_val <= target_val * 1.5 or current_gap < overfit_gap_ratio:
+        return []
+
+    severe_gap = current_gap >= overfit_gap_ratio * 10
+    severity = Severity.CRITICAL if severe_gap else Severity.WARNING
+    label = "severe_generalization_gap" if severe_gap else "generalization_gap"
+    message = (
+        f"Validation loss is much higher than training loss "
+        f"(gap: {current_gap:.1f}x). The model may not generalize well."
+    )
+    return [
+        Diagnosis(
+            severity=severity,
+            label=label,
+            message=message,
+            confidence=0.9 if severe_gap else 0.8,
+            metrics={
+                "gap_ratio": round(current_gap, 3),
+                "threshold": overfit_gap_ratio,
+                "current_val": round(current_val, 6),
+            },
+        )
+    ]
 
 
 def _check_overfit(
@@ -404,35 +674,48 @@ def _check_plateau(
     train_losses: np.ndarray,
     val_losses: np.ndarray,
     patience: int,
+    target_val: float,
 ) -> list[Diagnosis]:
     n = len(val_losses)
-    if n < max(patience // 2, MIN_EPOCHS):
+    if n < max(patience, MIN_EPOCHS):
         return []
 
-    window = min(n, patience)
-    best_in_window = float(val_losses[-window:].min())
+    best_index = int(np.argmin(val_losses))
+    epochs_since_best = n - best_index - 1
+    if epochs_since_best < patience:
+        return []
+
     current_val = float(val_losses[-1])
-    improvement = (best_in_window - current_val) / max(best_in_window, 1e-10)
+    best_val = float(val_losses[best_index])
+    degradation = (current_val - best_val) / max(best_val, 1e-10)
 
     results: list[Diagnosis] = []
 
-    if abs(improvement) < 0.001 and n >= patience // 2:
-        val_trend = _trend(val_losses)
-        train_trend = _trend(train_losses)
+    val_trend = _trend(val_losses)
+    train_trend = _trend(train_losses)
+    if val_trend == Trend.DECREASING:
+        return []
 
-        if val_trend == Trend.STABLE and train_trend == Trend.STABLE:
-            results.append(
-                Diagnosis(
-                    severity=Severity.INFO,
-                    label="plateau",
-                    message=(
-                        f"Training has plateaued. Neither train nor validation loss is improving "
-                        f"significantly over the last {window} epochs. The model may have reached its capacity."
-                    ),
-                    confidence=0.75,
-                    metrics={"window_epochs": window, "improvement": round(improvement, 6)},
-                )
-            )
+    severity = Severity.WARNING if current_val > target_val * 1.5 else Severity.INFO
+    results.append(
+        Diagnosis(
+            severity=severity,
+            label="plateau",
+            message=(
+                f"Validation has not improved for {epochs_since_best} epochs. "
+                "Training may have plateaued."
+            ),
+            confidence=0.8,
+            metrics={
+                "epochs_since_best": epochs_since_best,
+                "best_val": round(best_val, 6),
+                "current_val": round(current_val, 6),
+                "degradation": round(degradation, 6),
+                "train_trend": train_trend.value,
+                "val_trend": val_trend.value,
+            },
+        )
+    )
 
     return results
 

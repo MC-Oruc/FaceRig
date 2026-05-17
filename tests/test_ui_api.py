@@ -4,19 +4,56 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
+import torch
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from facerig.ui.app import app
+from facerig.models.gru import FaceRigGRU
+import facerig.ui.app as ui_app
 
 
 class UIApiTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.client = TestClient(app)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_config_path = ui_app.CONFIG_PATH
+        model = FaceRigGRU()
+        self.checkpoint_path = self.root / "facerig_gru.pt"
+        torch.save(
+            {"model_state_dict": model.state_dict(), "model_config": model.config_dict()},
+            self.checkpoint_path,
+        )
+        config_path = self.root / "train_config.yaml"
+        config_path.write_text(
+            yaml.safe_dump(
+                {
+                    "model": model.config_dict(),
+                    "synthetic": {
+                        "output_path": str(self.root / "missing_data.npz"),
+                        "metadata_path": str(self.root / "missing_metadata.json"),
+                    },
+                    "training": {"metrics_path": str(self.root / "missing_metrics.json")},
+                    "export": {
+                        "checkpoint_path": str(self.checkpoint_path),
+                        "onnx_path": str(self.root / "facerig_gru.onnx"),
+                        "opset_version": 18,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        ui_app.CONFIG_PATH = config_path
+        self.client = TestClient(ui_app.app)
+
+    def tearDown(self) -> None:
+        ui_app.CONFIG_PATH = self.old_config_path
+        self.tmp.cleanup()
 
     def test_index_and_status(self) -> None:
         index = self.client.get("/")
@@ -31,6 +68,7 @@ class UIApiTests(unittest.TestCase):
 
     def test_inference_endpoint(self) -> None:
         payload = {
+            "stream_id": "test-api",
             "emotion_values": [0, 1, 0, 0, 0, 0, 0],
             "previous_blendshape": [0] * 24,
             "delta_time": 1 / 30,
@@ -46,6 +84,7 @@ class UIApiTests(unittest.TestCase):
 
     def test_inference_websocket(self) -> None:
         payload = {
+            "stream_id": "test-ws",
             "emotion_values": [0, 1, 0, 0, 0, 0, 0],
             "previous_blendshape": [0] * 24,
             "delta_time": 1 / 30,
