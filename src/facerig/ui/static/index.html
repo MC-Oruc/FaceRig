@@ -130,11 +130,11 @@
             <span class="collapse-icon">&#9654;</span>
           </div>
           <div class="collapsible-body" id="dataInfoBody">
-            <pre id="dataInfo">Loading...</pre>
+            <div id="datasetDetails" style="padding: 10px 0;">Loading...</div>
           </div>
           <div class="divider"></div>
-          <h2>Logs</h2>
-          <pre id="trainJson" style="max-height:160px">Waiting...</pre>
+          <h2>Run Status & Output</h2>
+          <div id="trainJsonDetails">Waiting...</div>
           <div class="divider"></div>
           <pre id="exportInfo" style="max-height:80px">Ready</pre>
         </div>
@@ -154,8 +154,9 @@
         <div class="viz-row"><canvas id="metricsCanvas" width="920" height="320"></canvas></div>
       </div>
       <div class="card">
-        <h2>Raw Data</h2>
-        <pre id="metricsInfo">Loading analytics...</pre>
+        <div id="metricsDetails">
+          <div class="loading-state muted">Loading analytics...</div>
+        </div>
       </div>
     </section>
   </main>

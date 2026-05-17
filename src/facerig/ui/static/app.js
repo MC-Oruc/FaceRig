@@ -345,8 +345,108 @@ async function exportOnnx() {
 
 async function loadMetrics() {
   const data = await api("/api/metrics");
-  setJson("metricsInfo", data);
+  renderMetricsDetails(data);
   drawMetrics(data.history || []);
+}
+
+function renderMetricsDetails(data) {
+  const container = $("metricsDetails");
+  if (!container) return;
+  
+  if (!data || !data.exists) {
+    container.innerHTML = `<div class="muted">No historical training data found. Start training in the Pipeline tab to generate metrics.</div>`;
+    return;
+  }
+
+  const bestValLoss = data.best_val_loss ? Number(data.best_val_loss).toExponential(5) : "—";
+  const finalTrainLoss = data.final_train_loss ? Number(data.final_train_loss).toExponential(5) : "—";
+  const finalValLoss = data.final_val_loss ? Number(data.final_val_loss).toExponential(5) : "—";
+  const trainSize = data.train_size ? Number(data.train_size).toLocaleString() : "—";
+  const valSize = data.validation_size ? Number(data.validation_size).toLocaleString() : "—";
+  
+  let statusText = "Finished";
+  let statusClass = "status-finished";
+  if (data.stopped) {
+    statusText = "Stopped";
+    statusClass = "status-stopped";
+  }
+
+  const summaryHtml = `
+    <div class="metrics-summary-grid">
+      <div class="metric-card">
+        <span>Status</span>
+        <strong class="${statusClass}">${statusText}</strong>
+      </div>
+      <div class="metric-card">
+        <span>Epochs Completed</span>
+        <strong>${data.completed_epochs || 0} / ${data.epochs || 0}</strong>
+      </div>
+      <div class="metric-card">
+        <span>Best Val Loss</span>
+        <strong class="text-amber">${bestValLoss}</strong>
+      </div>
+      <div class="metric-card">
+        <span>Final Train / Val Loss</span>
+        <strong>${finalTrainLoss} / ${finalValLoss}</strong>
+      </div>
+      <div class="metric-card">
+        <span>Device / Dataset</span>
+        <strong>${data.device ? data.device.toUpperCase() : "N/A"} (${trainSize} / ${valSize})</strong>
+      </div>
+    </div>
+  `;
+
+  const history = data.history || [];
+  let tableRowsHtml = "";
+  
+  if (history.length === 0) {
+    tableRowsHtml = `<tr><td colspan="5" class="text-center muted">No epoch history recorded.</td></tr>`;
+  } else {
+    // Show epochs in reverse order (newest/last epoch first) to let the user see the final results immediately
+    const reversedHistory = [...history].reverse();
+    tableRowsHtml = reversedHistory.map((row) => {
+      const trainL = Number.isFinite(row.train_loss) ? Number(row.train_loss).toExponential(6) : "—";
+      const valL = Number.isFinite(row.val_loss) ? Number(row.val_loss).toExponential(6) : "—";
+      const bestValL = Number.isFinite(row.best_val_loss) ? Number(row.best_val_loss).toExponential(6) : "—";
+      return `
+        <tr>
+          <td><strong>Epoch ${row.epoch}</strong></td>
+          <td>${trainL}</td>
+          <td>${valL}</td>
+          <td>${bestValL}</td>
+          <td><span class="${row.stopped ? 'status-stopped' : 'status-finished'}">${row.stopped ? 'Stopped' : 'Normal'}</span></td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  const historyHtml = `
+    <div class="divider"></div>
+    <div class="history-section">
+      <div class="history-header">
+        <h2>Epoch History Log</h2>
+        <span class="muted font-mono">${history.length} epochs recorded</span>
+      </div>
+      <div class="table-wrap metrics-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Epoch</th>
+              <th>Train Loss</th>
+              <th>Val Loss</th>
+              <th>Best Val Loss</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRowsHtml}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  container.innerHTML = summaryHtml + historyHtml;
 }
 
 function drawLoss(rows) {

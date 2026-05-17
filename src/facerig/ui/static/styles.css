@@ -811,6 +811,121 @@ pre {
   filter: none !important;
 }
 
+/* ===== ANALYTICS SUMMARY GRID & HISTORY LOG ===== */
+.metrics-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.text-amber {
+  color: var(--accent-amber) !important;
+}
+
+.history-section {
+  margin-top: 10px;
+}
+
+.history-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.history-header h2 {
+  margin: 0;
+}
+
+.metrics-table-wrap {
+  max-height: 360px;
+}
+
+.text-center {
+  text-align: center;
+}
+
+/* ===== DETAIL PANEL & ROWS ===== */
+.dataset-meta-panel, .logs-meta-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(7, 13, 26, 0.4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-top: 5px;
+}
+
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.detail-row + .detail-row {
+  border-top: 1px solid rgba(51, 65, 85, 0.15);
+  padding-top: 6px;
+}
+
+.detail-label {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.detail-val {
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.text-cyan {
+  color: var(--accent-cyan) !important;
+}
+
+.text-red {
+  color: var(--accent-red) !important;
+}
+
+/* Error panel for training failures */
+.error-panel {
+  margin-top: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  border-radius: var(--radius-sm);
+  background: rgba(248, 113, 113, 0.05);
+  overflow: hidden;
+}
+
+.error-header {
+  background: rgba(248, 113, 113, 0.1);
+  padding: 6px 10px;
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  text-align: left;
+}
+
+.error-body {
+  margin: 0;
+  border: none;
+  background: transparent;
+  padding: 10px;
+  max-height: 120px;
+  overflow: auto;
+  color: var(--accent-red);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+  text-align: left;
+}
+
+.padding-12 {
+  padding: 12px;
+}
+
 /* ===== CANVAS ===== */
 canvas {
   background: var(--bg-secondary);
@@ -854,6 +969,9 @@ canvas {
   #rigContainer {
     min-height: 320px;
   }
+  .metrics-summary-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 @media (max-width: 640px) {
@@ -865,5 +983,8 @@ canvas {
   }
   .train-right .metrics-row {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .metrics-summary-grid {
+    grid-template-columns: 1fr;
   }
 }
