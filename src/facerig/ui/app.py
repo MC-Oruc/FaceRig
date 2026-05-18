@@ -417,14 +417,25 @@ def data_info() -> dict:
 
 
 @app.get("/api/metrics")
-def metrics() -> dict:
+def metrics(path: str | None = None) -> dict:
     paths = _paths_from_config(_load_config())
-    if not paths["metrics"].exists():
-        return {"exists": False, "path": str(paths["metrics"])}
-    data = _read_json(paths["metrics"])
+    metrics_path = _resolve_metrics_path(path, paths["metrics"])
+    if not metrics_path.exists():
+        return {"exists": False, "path": str(metrics_path)}
+    data = _read_json(metrics_path)
     data["exists"] = True
-    data["path"] = str(paths["metrics"])
+    data["path"] = str(metrics_path)
     return data
+
+
+@app.get("/api/metrics/options")
+def metrics_options() -> dict:
+    paths = _paths_from_config(_load_config())
+    selected = _resolve_metrics_path(None, paths["metrics"])
+    options = _metrics_options(paths["metrics"])
+    if selected.exists() and not any(option["path"] == str(selected) for option in options):
+        options.insert(0, _metrics_option(selected, selected=True))
+    return {"selected": str(selected), "options": options}
 
 
 @app.get("/api/train/checkpoints")
@@ -436,9 +447,13 @@ def train_checkpoints() -> dict:
 
 
 @app.get("/api/diagnosis")
-def diagnosis() -> dict:
+def diagnosis(path: str | None = None) -> dict:
+    paths = _paths_from_config(_load_config())
+    metrics_path = _resolve_metrics_path(path, paths["metrics"])
+    use_live_history = path is None or str(metrics_path.resolve()) == str(paths["metrics"].resolve())
+
     with training_job.lock:
-        history = training_job._epoch_history()
+        history = training_job._epoch_history() if use_live_history else []
 
     if len(history) >= 2:
         config_dict: dict[str, Any] = {}
@@ -463,11 +478,10 @@ def diagnosis() -> dict:
         result = evaluate_training(history, config_dict)
         return diagnosis_to_dict(result)
 
-    paths = _paths_from_config(_load_config())
-    if not paths["metrics"].exists():
+    if not metrics_path.exists():
         return {"overall_status": "no_data", "summary": "No training data available for diagnosis.", "diagnoses": [], "metrics": {}}
 
-    saved = _read_json(paths["metrics"])
+    saved = _read_json(metrics_path)
     saved_history = saved.get("history", [])
     if len(saved_history) < 2:
         return {"overall_status": "insufficient_data", "summary": "Insufficient epoch data in saved metrics.", "diagnoses": [], "metrics": {"epoch_count": len(saved_history)}}
@@ -816,6 +830,58 @@ def _checkpoint_model_type(path: str, mtime: float) -> str:
         return str((checkpoint.get("model_config") or {}).get("model_type", ""))
     except Exception:
         return ""
+
+
+def _resolve_metrics_path(value: str | None, default: Path) -> Path:
+    path = _project_path(value) if value else default
+    try:
+        path.resolve().relative_to((ROOT / "models").resolve())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Metrics must be inside project models directory") from exc
+    if path.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Metrics must be a JSON file")
+    return path
+
+
+def _metrics_options(default: Path) -> list[dict]:
+    models_root = ROOT / "models"
+    paths = sorted(models_root.glob("*_training_metrics.json"))
+    paths.extend(sorted((models_root / "training_checkpoints").glob("**/*_training_metrics.json")))
+    seen: set[Path] = set()
+    options = []
+    default_resolved = default.resolve()
+    for path in paths:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        try:
+            options.append(_metrics_option(path, selected=resolved == default_resolved))
+        except OSError:
+            continue
+    options.sort(key=lambda item: (item["group"], item["model_name"].lower(), item["name"].lower()))
+    return options
+
+
+def _metrics_option(path: Path, selected: bool = False) -> dict:
+    data = _read_json(path)
+    training_config = data.get("training_config") or {}
+    checkpoint_path = training_config.get("checkpoint_path")
+    model_name = Path(checkpoint_path).name if checkpoint_path else path.name.replace("_training_metrics.json", ".pt")
+    group = "selected" if selected else ("checkpoint" if "training_checkpoints" in path.parts else "metrics")
+    try:
+        label = str(path.relative_to(ROOT))
+    except ValueError:
+        label = str(path)
+    return {
+        "path": str(path),
+        "label": label,
+        "name": path.name,
+        "model_name": model_name,
+        "group": group,
+        "completed_epochs": data.get("completed_epochs"),
+        "best_val_loss": data.get("best_val_loss"),
+    }
 
 
 def _project_path(value: str | Path) -> Path:

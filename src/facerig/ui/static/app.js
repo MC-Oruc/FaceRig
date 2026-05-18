@@ -22,6 +22,7 @@ const state = {
   gltfLoaderClass: null,
   gltfLoaderPromise: null,
   model: { selected: "", options: [] },
+  analytics: { selected: "", options: [] },
   lossChart: null,
   metricsChart: null,
   chartScale: "logarithmic",
@@ -296,6 +297,49 @@ async function selectActiveModel() {
   updateRig();
   const active = state.model.options.find((entry) => entry.path === state.model.selected);
   $("modelMessage").textContent = `Seçili model: ${active?.name || "model"}`;
+}
+
+function setAnalyticsState(payload) {
+  state.analytics = {
+    selected: payload?.selected || "",
+    options: payload?.options || [],
+  };
+  renderAnalyticsSelect();
+}
+
+function renderAnalyticsSelect() {
+  const select = $("analyticsModel");
+  if (!select) return;
+  const previousValue = select.value || state.analytics.selected;
+  if (!state.analytics.options.length) {
+    select.innerHTML = `<option value="">Analytics verisi yok</option>`;
+    return;
+  }
+
+  select.innerHTML = state.analytics.options.map((entry) => {
+    const epochs = entry.completed_epochs != null ? `${entry.completed_epochs} epoch` : "";
+    const label = `${entry.model_name || entry.name}${epochs ? ` | ${epochs}` : ""}`;
+    return `<option value="${escapeHtml(entry.path)}">${escapeHtml(label)}</option>`;
+  }).join("");
+  select.value = state.analytics.options.some((entry) => entry.path === previousValue)
+    ? previousValue
+    : state.analytics.selected;
+}
+
+async function loadAnalyticsOptions() {
+  try {
+    setAnalyticsState(await api("/api/metrics/options"));
+  } catch {
+    const select = $("analyticsModel");
+    if (select) select.innerHTML = `<option value="">Analytics listesi alınamadı</option>`;
+  }
+}
+
+async function selectAnalyticsModel() {
+  const select = $("analyticsModel");
+  if (!select || !select.value) return;
+  state.analytics.selected = select.value;
+  await loadMetrics();
 }
 
 function renderDeviceBadge() {
@@ -695,6 +739,7 @@ function setupButtons() {
   });
   on("benchmarkBtn", "click", runBenchmark);
   on("activeModel", "change", selectActiveModel);
+  on("analyticsModel", "change", selectAnalyticsModel);
   on("startTrainBtn", "click", trainingAction);
   on("abortTrainBtn", "click", async () => {
     await api("/api/train/abort", { method: "POST" });
@@ -1200,8 +1245,11 @@ async function exportOnnx() {
 }
 
 async function loadMetrics() {
-  const data = await api("/api/metrics");
-  const diagnosis = await api("/api/diagnosis");
+  if (!state.analytics.options.length) await loadAnalyticsOptions();
+  const selected = $("analyticsModel")?.value || state.analytics.selected;
+  const query = selected ? `?path=${encodeURIComponent(selected)}` : "";
+  const data = await api(`/api/metrics${query}`);
+  const diagnosis = await api(`/api/diagnosis${query}`);
   renderMetricsDetails(data, diagnosis);
   renderDiagnosis(diagnosis);
   drawMetrics(data.history || []);

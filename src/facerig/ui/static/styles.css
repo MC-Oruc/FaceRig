@@ -1204,6 +1204,8 @@ pre {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
   width: 100%;
 }
@@ -1309,6 +1311,28 @@ pre {
 
 .analytics-priority-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.analytics-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: min(520px, 100%);
+}
+
+.analytics-model-picker {
+  flex: 1 1 320px;
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.analytics-model-picker select {
+  min-width: 0;
 }
 
 .analytics-card span {
@@ -1862,6 +1886,13 @@ canvas {
     grid-template-columns: repeat(2, 1fr);
   }
   .metrics-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .analytics-toolbar,
+  .analytics-model-picker {
+    width: 100%;
+  }
+  .analytics-model-picker {
     grid-template-columns: 1fr;
   }
   .analytics-priority-grid,

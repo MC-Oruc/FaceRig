@@ -226,9 +226,14 @@
       <div class="card">
         <div class="chart-header">
           <h2>Geçmiş Analytics</h2>
-          <div class="scale-toggle">
-            <button class="scale-btn active" data-scale="logarithmic" title="Logarithmic Scale">LOG</button>
-            <button class="scale-btn" data-scale="linear" title="Linear Scale">LIN</button>
+          <div class="analytics-toolbar">
+            <label class="analytics-model-picker">Model
+              <select id="analyticsModel"><option value="">Yükleniyor...</option></select>
+            </label>
+            <div class="scale-toggle">
+              <button class="scale-btn active" data-scale="logarithmic" title="Logarithmic Scale">LOG</button>
+              <button class="scale-btn" data-scale="linear" title="Linear Scale">LIN</button>
+            </div>
           </div>
         </div>
         <div class="viz-row"><canvas id="metricsCanvas" width="920" height="320"></canvas></div>
