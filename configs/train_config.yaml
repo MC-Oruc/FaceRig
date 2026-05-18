@@ -35,7 +35,7 @@ training:
   epochs: 400
   sequence_window: 128
   sequence_stride: 64
-  final_teacher_forcing_ratio: 0.4
+  final_teacher_forcing_ratio: 0.0
   warmup_loss_steps: 4
   learning_rate: 0.0005
   weight_decay: 0.0001

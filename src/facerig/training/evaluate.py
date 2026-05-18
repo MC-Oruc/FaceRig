@@ -73,6 +73,18 @@ def evaluate_training(
 
     train_losses = np.array([h["train_loss"] for h in valid_history], dtype=np.float64)
     val_losses = np.array([h["val_loss"] for h in valid_history], dtype=np.float64)
+    rollout_history = [h for h in valid_history if "train_rollout_loss" in h]
+    has_rollout_loss = len(rollout_history) >= 2
+    gap_train_losses = np.array(
+        [h["train_rollout_loss"] for h in rollout_history] if has_rollout_loss else train_losses,
+        dtype=np.float64,
+    )
+    gap_val_losses = np.array(
+        [h["val_loss"] for h in rollout_history] if has_rollout_loss else val_losses,
+        dtype=np.float64,
+    )
+    gap_basis = "train_rollout_loss" if has_rollout_loss else "train_loss"
+    gap_label = "train rollout loss" if has_rollout_loss else "training loss"
 
     diagnoses: list[Diagnosis] = []
     diagnoses.extend(
@@ -101,17 +113,20 @@ def evaluate_training(
     )
     diagnoses.extend(
         _check_generalization_gap(
-            train_losses,
-            val_losses,
+            gap_train_losses,
+            gap_val_losses,
             overfit_gap_ratio,
             target_val_loss,
+            gap_label,
         )
     )
-    diagnoses.extend(_check_overfit(train_losses, val_losses, overfit_gap_ratio))
+    diagnoses.extend(_check_overfit(gap_train_losses, gap_val_losses, overfit_gap_ratio, gap_label))
     diagnoses.extend(_check_underfit(train_losses, val_losses, target_train_loss, target_val_loss))
     diagnoses.extend(_check_instability(train_losses, val_losses))
     diagnoses.extend(_check_plateau(train_losses, val_losses, patience, target_val_loss))
-    diagnoses.extend(_check_convergence(train_losses, val_losses, target_train_loss, target_val_loss))
+    diagnoses.extend(
+        _check_convergence(gap_train_losses, gap_val_losses, target_train_loss, target_val_loss, gap_label)
+    )
     diagnoses.extend(_check_capacity(train_losses, val_losses))
 
     if not diagnoses:
@@ -126,16 +141,18 @@ def evaluate_training(
         )
 
     overall_status = _compute_overall_status(diagnoses)
-    summary = _generate_summary(diagnoses, train_losses, val_losses)
+    summary = _generate_summary(diagnoses, train_losses, val_losses, gap_train_losses, gap_basis, gap_val_losses)
     diag_metrics = {
         "epoch_count": len(valid_history),
         "skipped_rows": skipped_rows,
         "current_train_loss": float(train_losses[-1]),
         "current_val_loss": float(val_losses[-1]),
         "best_val_loss": float(val_losses.min()),
-        "loss_gap": float(val_losses[-1] - train_losses[-1]),
-        "loss_gap_ratio": float(val_losses[-1] / max(train_losses[-1], 1e-10)),
+        "loss_gap": float(gap_val_losses[-1] - gap_train_losses[-1]),
+        "loss_gap_ratio": float(gap_val_losses[-1] / max(gap_train_losses[-1], 1e-10)),
+        "gap_basis": gap_basis,
         "train_loss_trend": _trend(train_losses).value,
+        "gap_train_loss_trend": _trend(gap_train_losses).value,
         "val_loss_trend": _trend(val_losses).value,
         "target_train_loss": target_train_loss,
         "target_val_loss": target_val_loss,
@@ -148,6 +165,11 @@ def evaluate_training(
         "early_stopped": early_stopped,
         "stop_reason": stop_reason,
     }
+    if has_rollout_loss:
+        diag_metrics["current_train_rollout_loss"] = float(gap_train_losses[-1])
+        diag_metrics["current_train_rollout_to_target"] = float(
+            gap_train_losses[-1] / max(target_train_loss, 1e-10)
+        )
 
     return TrainingDiagnosis(
         diagnoses=diagnoses,
@@ -167,7 +189,14 @@ def _valid_loss_rows(history: list[dict[str, Any]]) -> list[dict[str, float]]:
             continue
         if not np.isfinite(train_loss) or not np.isfinite(val_loss):
             continue
-        rows.append({"train_loss": train_loss, "val_loss": val_loss})
+        entry = {"train_loss": train_loss, "val_loss": val_loss}
+        try:
+            train_rollout_loss = float(row["train_rollout_loss"])
+        except (KeyError, TypeError, ValueError):
+            train_rollout_loss = float("nan")
+        if np.isfinite(train_rollout_loss):
+            entry["train_rollout_loss"] = train_rollout_loss
+        rows.append(entry)
     return rows
 
 
@@ -426,6 +455,7 @@ def _check_generalization_gap(
     val_losses: np.ndarray,
     overfit_gap_ratio: float,
     target_val: float,
+    train_label: str = "training loss",
 ) -> list[Diagnosis]:
     n = len(train_losses)
     if n < MIN_EPOCHS:
@@ -442,7 +472,7 @@ def _check_generalization_gap(
     severity = Severity.CRITICAL if severe_gap else Severity.WARNING
     label = "severe_generalization_gap" if severe_gap else "generalization_gap"
     message = (
-        f"Validation loss is much higher than training loss "
+        f"Validation loss is much higher than {train_label} "
         f"(gap: {current_gap:.1f}x). The model may not generalize well."
     )
     return [
@@ -464,6 +494,7 @@ def _check_overfit(
     train_losses: np.ndarray,
     val_losses: np.ndarray,
     overfit_gap_ratio: float,
+    train_label: str = "training loss",
 ) -> list[Diagnosis]:
     n = len(train_losses)
     if n < MIN_EPOCHS:
@@ -486,7 +517,7 @@ def _check_overfit(
                 label="overfit",
                 message=(
                     f"Model is overfitting. Validation loss is increasing (ratio: {current_gap:.1f}x) "
-                    "while training loss keeps decreasing. Consider reducing model complexity, "
+                    f"while {train_label} keeps decreasing. Consider reducing model complexity, "
                     "adding regularization, or increasing data."
                 ),
                 confidence=min(0.95, 0.6 + 0.1 * min(n, 5)),
@@ -503,7 +534,7 @@ def _check_overfit(
                 severity=Severity.WARNING,
                 label="approaching_overfit",
                 message=(
-                    f"Model may be approaching overfitting. The train/val loss gap is growing "
+                    f"Model may be approaching overfitting. The {train_label}/val loss gap is growing "
                     f"(ratio: {current_gap:.1f}x). Consider monitoring closely."
                 ),
                 confidence=min(0.85, 0.4 + 0.1 * min(n, 4)),
@@ -520,8 +551,8 @@ def _check_overfit(
                 severity=Severity.WARNING,
                 label="mild_overfit",
                 message=(
-                    f"Mild overfitting detected. Validation loss has plateaued while training "
-                    f"loss continues to decrease (ratio: {current_gap:.1f}x)."
+                    f"Mild overfitting detected. Validation loss has plateaued while {train_label} "
+                    f"continues to decrease (ratio: {current_gap:.1f}x)."
                 ),
                 confidence=0.6,
                 metrics={"gap_ratio": round(current_gap, 3)},
@@ -755,6 +786,7 @@ def _check_convergence(
     val_losses: np.ndarray,
     target_train: float,
     target_val: float,
+    train_label: str = "training loss",
 ) -> list[Diagnosis]:
     n = len(train_losses)
     if n < MIN_EPOCHS:
@@ -773,7 +805,7 @@ def _check_convergence(
                 label="converging_well",
                 message=(
                     f"Model is converging well. Both losses are near target levels "
-                    f"(train: {current_train:.6f}, val: {current_val:.6f}) with a small gap."
+                    f"({train_label}: {current_train:.6f}, val: {current_val:.6f}) with a small gap."
                 ),
                 confidence=0.8,
                 metrics={
@@ -844,6 +876,9 @@ def _generate_summary(
     diagnoses: list[Diagnosis],
     train_losses: np.ndarray,
     val_losses: np.ndarray,
+    gap_train_losses: np.ndarray | None = None,
+    gap_basis: str = "train_loss",
+    gap_val_losses: np.ndarray | None = None,
 ) -> str:
     overall = _compute_overall_status(diagnoses)
     critical = [d for d in diagnoses if d.severity == Severity.CRITICAL]
@@ -870,9 +905,12 @@ def _generate_summary(
         else:
             parts.append("Training is progressing normally.")
 
+    gap_losses = gap_train_losses if gap_train_losses is not None else train_losses
+    comparison_val_losses = gap_val_losses if gap_val_losses is not None else val_losses
+    train_label = "Train rollout loss" if gap_basis == "train_rollout_loss" else "Train loss"
     parts.append(
-        f"Train loss: {train_losses[-1]:.6f} | Val loss: {val_losses[-1]:.6f} | "
-        f"Gap ratio: {_gap_ratio(train_losses, val_losses):.2f}x"
+        f"{train_label}: {gap_losses[-1]:.6f} | Val loss: {comparison_val_losses[-1]:.6f} | "
+        f"Gap ratio: {_gap_ratio(gap_losses, comparison_val_losses):.2f}x"
     )
 
     return " ".join(parts)

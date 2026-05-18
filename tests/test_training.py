@@ -123,8 +123,13 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(metrics["epochs"], 2)
         self.assertAlmostEqual(metrics["best_val_loss"], best_history_val)
         self.assertIn("final_train_components", metrics)
+        self.assertIn("final_train_rollout_loss", metrics)
+        self.assertIn("final_train_rollout_components", metrics)
         self.assertIn("final_val_components", metrics)
+        self.assertIn("pose_loss", metrics["final_train_rollout_components"])
         self.assertIn("pose_loss", metrics["final_val_components"])
+        self.assertIn("train_rollout_loss", metrics["history"][-1])
+        self.assertIn("train_rollout_pose_loss", metrics["history"][-1])
         self.assertIn("val_pose_loss", metrics["history"][-1])
 
     def test_training_progress_callback_and_stop(self) -> None:
@@ -186,6 +191,28 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(diagnosis.metrics["epoch_count"], 2)
         self.assertEqual(diagnosis.metrics["skipped_rows"], 2)
         self.assertIn(diagnosis.overall_status, {"healthy", "warning", "critical"})
+
+    def test_training_diagnosis_uses_rollout_loss_for_gap(self) -> None:
+        diagnosis = evaluate_training(
+            [
+                {"train_loss": 0.00010, "train_rollout_loss": 0.012, "val_loss": 0.013},
+                {"train_loss": 0.00009, "train_rollout_loss": 0.011, "val_loss": 0.012},
+                {"train_loss": 0.00008, "train_rollout_loss": 0.010, "val_loss": 0.011},
+            ],
+            {
+                "epochs": 3,
+                "completed_epochs": 3,
+                "target_train_loss": 0.0006,
+                "target_val_loss": 0.002,
+                "overfit_gap_ratio": 4.0,
+            },
+        )
+
+        labels = {item.label for item in diagnosis.diagnoses}
+        self.assertEqual(diagnosis.metrics["gap_basis"], "train_rollout_loss")
+        self.assertAlmostEqual(diagnosis.metrics["loss_gap_ratio"], 1.1)
+        self.assertNotIn("generalization_gap", labels)
+        self.assertIn("Train rollout loss", diagnosis.summary)
 
     def test_training_diagnosis_warns_when_completed_target_is_missed(self) -> None:
         history = [

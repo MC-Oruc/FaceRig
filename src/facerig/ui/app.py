@@ -834,10 +834,11 @@ def _checkpoint_model_type(path: str, mtime: float) -> str:
 
 def _resolve_metrics_path(value: str | None, default: Path) -> Path:
     path = _project_path(value) if value else default
-    try:
-        path.resolve().relative_to((ROOT / "models").resolve())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Metrics must be inside project models directory") from exc
+    if value:
+        try:
+            path.resolve().relative_to((ROOT / "models").resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Metrics must be inside project models directory") from exc
     if path.suffix.lower() != ".json":
         raise HTTPException(status_code=400, detail="Metrics must be a JSON file")
     return path

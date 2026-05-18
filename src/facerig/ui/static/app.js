@@ -395,6 +395,9 @@ function compactTrainingState(data) {
     running: data.running,
     epoch: last ? `${last.epoch}/${total}` : `0/${total}`,
     train_loss: last ? Number(last.train_loss.toFixed(8)) : null,
+    train_rollout_loss: last && Number.isFinite(Number(last.train_rollout_loss))
+      ? Number(Number(last.train_rollout_loss).toFixed(8))
+      : null,
     val_loss: last ? Number(last.val_loss.toFixed(8)) : null,
     best_val_loss: last ? Number(last.best_val_loss.toFixed(8)) : null,
     eta: last ? fmtDuration(last.eta_seconds) : "—",
@@ -451,6 +454,12 @@ function renderTrainingLogs(compactData) {
         <span class="detail-label">Kalan Süre</span>
         <span class="detail-val font-mono">${compactData.eta || "—"}</span>
       </div>
+      ${compactData.train_rollout_loss != null ? `
+      <div class="detail-row">
+        <span class="detail-label">Train Rollout</span>
+        <span class="detail-val font-mono">${Number(compactData.train_rollout_loss).toFixed(6)}</span>
+      </div>
+      ` : ""}
       <div class="detail-row">
         <span class="detail-label">Auto Stop</span>
         <span class="detail-val font-mono">${compactData.early_stopped ? stopReasonLabel(compactData.stop_reason) : "HAZIR"}</span>
@@ -541,9 +550,11 @@ function localizeDiagnosisText(text) {
     .replace("Training is progressing normally.", "Training normal ilerliyor.")
     .replace("Generalization Gap", "Generalization Gap")
     .replace("Validation missed target slightly", "Validation target'ı az farkla kaçırdı")
+    .replace("Validation loss is much higher than train rollout loss", "Validation loss, train rollout loss'tan çok daha yüksek")
     .replace("Validation loss is much higher than training loss", "Validation loss, training loss'tan çok daha yüksek")
     .replace("The model may not generalize well.", "Model iyi genelleme yapmayabilir.")
     .replace("Train loss:", "Train loss:")
+    .replace("Train rollout loss:", "Train rollout loss:")
     .replace("Val loss:", "Val loss:")
     .replace("Gap ratio:", "Gap ratio:")
     .replace("gap:", "gap:")
@@ -1208,7 +1219,9 @@ function renderDiagnosis(diag) {
   if (diag.metrics && Object.keys(diag.metrics).length > 0) {
     const m = diag.metrics;
     const cells = [];
-    if (m.loss_gap_ratio != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Gap Ratio</span><span class="dm-value">${Number(m.loss_gap_ratio).toFixed(2)}x</span></div>`);
+    const gapBasisLabel = m.gap_basis === "train_rollout_loss" ? "Rollout" : "Train";
+    if (m.loss_gap_ratio != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Gap Ratio (${gapBasisLabel})</span><span class="dm-value">${Number(m.loss_gap_ratio).toFixed(2)}x</span></div>`);
+    if (m.current_train_rollout_loss != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Train Rollout</span><span class="dm-value">${Number(m.current_train_rollout_loss).toExponential(3)}</span></div>`);
     if (m.current_val_to_target != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Val / Target</span><span class="dm-value">${Number(m.current_val_to_target).toFixed(2)}x</span></div>`);
     if (m.best_val_to_target != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Best / Target</span><span class="dm-value">${Number(m.best_val_to_target).toFixed(2)}x</span></div>`);
     if (m.loss_gap != null) cells.push(`<div class="diagnosis-metric-cell"><span class="dm-label">Loss Gap</span><span class="dm-value">${Number(m.loss_gap).toFixed(6)}</span></div>`);
@@ -1314,11 +1327,14 @@ function buildAnalyticsReport(data, diagnosis) {
   const diagMetrics = diagnosis && diagnosis.metrics ? diagnosis.metrics : {};
   const bestVal = Number(data.best_val_loss);
   const finalTrain = Number(data.final_train_loss);
+  const finalTrainRollout = Number(data.final_train_rollout_loss);
   const finalVal = Number(data.final_val_loss);
+  const hasRollout = Number.isFinite(finalTrainRollout);
+  const gapTrain = hasRollout ? finalTrainRollout : finalTrain;
   const targetVal = Number(data.training_config?.target_val_loss ?? diagMetrics.target_val_loss);
   const gapRatio = Number.isFinite(diagMetrics.loss_gap_ratio)
     ? Number(diagMetrics.loss_gap_ratio)
-    : finalVal / Math.max(finalTrain, 1e-10);
+    : finalVal / Math.max(gapTrain, 1e-10);
   const bestToTarget = Number.isFinite(diagMetrics.best_val_to_target)
     ? Number(diagMetrics.best_val_to_target)
     : bestVal / Math.max(targetVal, 1e-10);
@@ -1342,7 +1358,9 @@ function buildAnalyticsReport(data, diagnosis) {
     suggestions.push("Best Val Loss hedefi geçememiş. Learning rate, dataset kalitesi ve model kapasitesi tekrar denenmeli.");
   }
   if (Number.isFinite(gapRatio) && gapRatio >= Number(data.training_config?.overfit_gap_ratio || 4)) {
-    suggestions.push("Train/Val Gap yüksek. Model train verisini iyi ezberliyor, validation tarafına iyi genellemiyor.");
+    suggestions.push(hasRollout
+      ? "Rollout/Val Gap yüksek. Model train dağılımında inference modunda daha iyi, validation tarafında zorlanıyor."
+      : "Train/Val Gap yüksek. Model train verisini iyi ezberliyor, validation tarafına iyi genellemiyor.");
   }
   if (suggestions.length === 0) {
     suggestions.push("Mevcut run sağlıklı görünüyor. Yine de yeni data ile validation kontrolü yap.");
@@ -1357,16 +1375,20 @@ function buildAnalyticsReport(data, diagnosis) {
         : "Validation için en iyi kayıtlı loss.",
     },
     {
-      label: "Final Train / Val Loss",
-      value: `${formatExp(finalTrain, 5)} / ${formatExp(finalVal, 5)}`,
-      text: "Train düşük, Val yüksek kalırsa model genelleme yapmakta zorlanır.",
+      label: hasRollout ? "Final Train / Rollout / Val Loss" : "Final Train / Val Loss",
+      value: hasRollout
+        ? `${formatExp(finalTrain, 5)} / ${formatExp(finalTrainRollout, 5)} / ${formatExp(finalVal, 5)}`
+        : `${formatExp(finalTrain, 5)} / ${formatExp(finalVal, 5)}`,
+      text: hasRollout
+        ? "Rollout, train setini inference gibi ölçer; Val ile asıl kıyas budur."
+        : "Train düşük, Val yüksek kalırsa model genelleme yapmakta zorlanır.",
     },
     {
       label: "Gap Ratio",
       value: `${formatFixed(gapRatio, 2)}x`,
       text: Number.isFinite(gapRatio)
         ? `${gapRatio.toFixed(2)}x fark var. Bu değer büyüdükçe overfit riski artar.`
-        : "Val Loss / Train Loss oranı.",
+        : "Val Loss / Train Rollout oranı.",
     },
     {
       label: "Stop Reason",
@@ -1404,6 +1426,7 @@ function buildAnalyticsReport(data, diagnosis) {
 
 function renderLossComponentGrid(data) {
   const train = data.final_train_components || {};
+  const trainRollout = data.final_train_rollout_components || {};
   const val = data.final_val_components || {};
   const names = ["pose_loss", "delta_loss", "velocity_loss", "jerk_loss", "range_loss"];
   const labels = {
@@ -1413,16 +1436,20 @@ function renderLossComponentGrid(data) {
     jerk_loss: "Jerk",
     range_loss: "Range",
   };
-  const hasComponents = names.some((name) => train[name] != null || val[name] != null);
+  const hasRollout = names.some((name) => trainRollout[name] != null);
+  const hasComponents = names.some((name) => train[name] != null || trainRollout[name] != null || val[name] != null);
   if (!hasComponents) return "";
 
   const cards = names.map((name) => {
     const trainValue = train[name] != null ? Number(train[name]).toExponential(3) : "—";
+    const rolloutValue = trainRollout[name] != null ? Number(trainRollout[name]).toExponential(3) : "—";
     const valValue = val[name] != null ? Number(val[name]).toExponential(3) : "—";
     return metricCard(
       labels[name],
-      `${trainValue} / ${valValue}`,
-      `${labels[name]} component loss. İlk değer train, ikinci değer validation sonucudur.`,
+      hasRollout ? `${trainValue} / ${rolloutValue} / ${valValue}` : `${trainValue} / ${valValue}`,
+      hasRollout
+        ? `${labels[name]} component loss. Sıra: train, train rollout, validation.`
+        : `${labels[name]} component loss. İlk değer train, ikinci değer validation sonucudur.`,
     );
   }).join("");
 
@@ -1430,7 +1457,7 @@ function renderLossComponentGrid(data) {
     <div class="divider"></div>
     <div class="history-header">
       <h2>Final Loss Components</h2>
-      <span class="muted font-mono">train / val</span>
+      <span class="muted font-mono">${hasRollout ? "train / rollout / val" : "train / val"}</span>
     </div>
     <div class="metrics-summary-grid">${cards}</div>
   `;
@@ -1447,6 +1474,8 @@ function renderMetricsDetails(data, diagnosis) {
 
   const bestValLoss = formatExp(data.best_val_loss, 5);
   const finalTrainLoss = formatExp(data.final_train_loss, 5);
+  const finalTrainRolloutLoss = formatExp(data.final_train_rollout_loss, 5);
+  const hasRolloutLoss = Number.isFinite(Number(data.final_train_rollout_loss));
   const finalValLoss = formatExp(data.final_val_loss, 5);
   const trainSize = data.train_size != null ? Number(data.train_size).toLocaleString() : "—";
   const valSize = data.validation_size != null ? Number(data.validation_size).toLocaleString() : "—";
@@ -1463,8 +1492,12 @@ function renderMetricsDetails(data, diagnosis) {
       ${metricCard("Status", `<span class="status-pill ${statusInfo.className}">${statusInfo.text}</span>`, `Run durumu. ${statusInfo.note}`)}
       ${metricCard("Epochs", `${data.completed_epochs || 0} / ${data.epochs || 0}`, "Tamamlanan epoch / planlanan epoch. Erken durduysa toplamdan küçük olur.")}
       ${metricCard("Best Val Loss", bestValLoss, "Validation setinde görülen en iyi loss. Düşük olması iyi.", "highlight")}
-      ${metricCard("Final Train / Val Loss", `${finalTrainLoss} / ${finalValLoss}`, "Son epoch train ve validation loss değeri. Aradaki fark genelleme kalitesini gösterir.")}
-      ${metricCard("Gap Ratio", gapRatio, "Val Loss / Train Loss. Büyük değer overfit riskini gösterir.")}
+      ${metricCard(
+        hasRolloutLoss ? "Final Train / Rollout / Val Loss" : "Final Train / Val Loss",
+        hasRolloutLoss ? `${finalTrainLoss} / ${finalTrainRolloutLoss} / ${finalValLoss}` : `${finalTrainLoss} / ${finalValLoss}`,
+        hasRolloutLoss ? "Rollout loss, train setinde teacher forcing olmadan inference gibi ölçülür." : "Son epoch train ve validation loss değeri. Aradaki fark genelleme kalitesini gösterir."
+      )}
+      ${metricCard("Gap Ratio", gapRatio, "Val Loss / Train Rollout varsa ona bölünür; yoksa Train Loss kullanılır. Büyük değer overfit riskini gösterir.")}
       ${metricCard("Target Progress", targetProgress, "Best Val Loss / Target Val Loss. 1.00x altına inerse hedef geçilmiş olur.")}
       ${metricCard("Device / Dataset", `${data.device ? data.device.toUpperCase() : "N/A"} (${trainSize} / ${valSize})`, "Training device ve train/validation örnek sayısı.")}
       ${metricCard("Checkpoint", escapeHtml(lastCheckpoint), "Son training checkpoint. Resume için kullanılabilir.")}
@@ -1504,12 +1537,13 @@ function renderMetricsDetails(data, diagnosis) {
   let tableRowsHtml = "";
   
   if (history.length === 0) {
-    tableRowsHtml = `<tr><td colspan="7" class="text-center muted">Epoch history kaydı yok.</td></tr>`;
+    tableRowsHtml = `<tr><td colspan="8" class="text-center muted">Epoch history kaydı yok.</td></tr>`;
   } else {
     // Show epochs in reverse order (newest/last epoch first) to let the user see the final results immediately
     const reversedHistory = [...history].reverse();
     tableRowsHtml = reversedHistory.map((row) => {
       const trainL = Number.isFinite(Number(row.train_loss)) ? Number(row.train_loss).toExponential(6) : "—";
+      const rolloutL = Number.isFinite(Number(row.train_rollout_loss)) ? Number(row.train_rollout_loss).toExponential(6) : "—";
       const valL = Number.isFinite(Number(row.val_loss)) ? Number(row.val_loss).toExponential(6) : "—";
       const bestValL = Number.isFinite(Number(row.best_val_loss)) ? Number(row.best_val_loss).toExponential(6) : "—";
       const teacherForcing = row.teacher_forcing_ratio != null ? Number(row.teacher_forcing_ratio).toFixed(3) : "—";
@@ -1529,6 +1563,7 @@ function renderMetricsDetails(data, diagnosis) {
         <tr>
           <td><strong>Epoch ${row.epoch}</strong></td>
           <td class="font-mono text-cyan">${trainL}</td>
+          <td class="font-mono text-cyan">${rolloutL}</td>
           <td class="font-mono text-cyan">${valL}</td>
           <td class="font-mono text-amber">${bestValL}</td>
           <td class="font-mono">${teacherForcing}</td>
@@ -1552,6 +1587,7 @@ function renderMetricsDetails(data, diagnosis) {
             <tr>
               <th>Epoch</th>
               <th>Train Loss</th>
+              <th>Train Rollout</th>
               <th>Val Loss</th>
               <th>Best Val Loss</th>
               <th>Teacher Forcing</th>
@@ -1595,10 +1631,15 @@ function updateLossChart(chart, canvas, rows, title) {
     const val = Number(row.train_loss);
     return Number.isFinite(val) && val > 0 ? val : null;
   });
+  const trainRolloutLoss = rows.map((row, index) => {
+    const val = Number(row.train_rollout_loss);
+    return Number.isFinite(val) && val > 0 ? { x: `E${row.epoch || index + 1}`, y: val } : null;
+  }).filter(Boolean);
   const valLoss = rows.map((row) => {
     const val = Number(row.val_loss);
     return Number.isFinite(val) && val > 0 ? val : null;
   });
+  const hasTrainRollout = trainRolloutLoss.length > 0;
 
   const data = {
     labels,
@@ -1614,6 +1655,18 @@ function updateLossChart(chart, canvas, rows, title) {
         tension: 0.35,
         fill: false,
       },
+      ...(hasTrainRollout ? [{
+        label: "Train Rollout",
+        data: trainRolloutLoss,
+        borderColor: "#22c55e",
+        backgroundColor: "rgba(34, 197, 94, 0.14)",
+        pointBackgroundColor: "#22c55e",
+        pointRadius: rows.length <= 60 ? 3 : 0,
+        borderWidth: 2,
+        tension: 0.35,
+        spanGaps: true,
+        fill: false,
+      }] : []),
       {
         label: "Val Loss",
         data: valLoss,
@@ -1661,7 +1714,12 @@ function updateLossChart(chart, canvas, rows, title) {
           titleColor: "#f8fafc",
           bodyColor: "#cbd5e1",
           callbacks: {
-            label: (context) => `${context.dataset.label}: ${Number(context.raw).toExponential(4)}`,
+            label: (context) => {
+              const raw = Number(context.parsed?.y ?? context.raw);
+              return Number.isFinite(raw)
+                ? `${context.dataset.label}: ${raw.toExponential(4)}`
+                : `${context.dataset.label}: —`;
+            },
           },
         },
       },

@@ -15,7 +15,7 @@ from typing import Any
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader, Subset, TensorDataset
 import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
@@ -177,6 +177,7 @@ def train_model(
     run_metadata = _run_metadata(config, bundle.metadata)
     run_signature = _run_signature(run_metadata)
     run_id = _new_run_id(run_signature)
+    bundle = _move_dataset_to_device_if_useful(bundle, device, config.num_workers)
     train_indices, val_indices = split_indices(len(bundle.dataset), config.validation_split, config.seed)
     loader_generator = torch.Generator().manual_seed(config.seed)
 
@@ -186,6 +187,12 @@ def train_model(
         shuffle=True,
         num_workers=config.num_workers,
         generator=loader_generator,
+    )
+    train_eval_loader = DataLoader(
+        Subset(bundle.dataset, train_indices.tolist()),
+        batch_size=config.batch_size,
+        shuffle=False,
+        num_workers=config.num_workers,
     )
     val_loader = DataLoader(
         Subset(bundle.dataset, val_indices.tolist()),
@@ -282,6 +289,8 @@ def train_model(
             stopped = True
             stop_reason = "aborted"
 
+        train_rollout_metrics = _evaluate(model, train_eval_loader, device, config)
+        train_rollout_loss = train_rollout_metrics["loss"]
         val_metrics = _evaluate(model, val_loader, device, config)
         val_loss = val_metrics["loss"]
         elapsed_seconds = time.perf_counter() - run_started_at
@@ -299,6 +308,7 @@ def train_model(
         row = {
             "epoch": epoch,
             "train_loss": train_loss,
+            "train_rollout_loss": train_rollout_loss,
             "val_loss": val_loss,
             "best_val_loss": best_val_loss,
             "teacher_forcing_ratio": teacher_forcing_ratio,
@@ -308,13 +318,15 @@ def train_model(
             "early_stopped": False,
             "stop_reason": None,
             **_prefixed_metrics("train", train_metrics),
+            **_prefixed_metrics("train_rollout", train_rollout_metrics),
             **_prefixed_metrics("val", val_metrics),
         }
         history.append(row)
 
         if _should_log(epoch, config):
             print(
-                f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f} "
+                f"epoch={epoch} train_loss={train_loss:.6f} "
+                f"train_rollout_loss={train_rollout_loss:.6f} val_loss={val_loss:.6f} "
                 f"teacher_forcing={teacher_forcing_ratio:.3f}"
             )
 
@@ -351,7 +363,14 @@ def train_model(
 
         if stopped:
             break
-        stop_reason = _automatic_stop_reason(epoch, train_loss, val_loss, stale_epochs, config)
+        stop_reason = _automatic_stop_reason(
+            epoch,
+            train_loss,
+            val_loss,
+            stale_epochs,
+            config,
+            gap_train_loss=train_rollout_loss,
+        )
         if stop_reason is not None:
             early_stopped = True
             history[-1]["early_stopped"] = True
@@ -408,8 +427,10 @@ def train_model(
             "validation_size": len(val_indices),
             "best_val_loss": None,
             "final_train_loss": None,
+            "final_train_rollout_loss": None,
             "final_val_loss": None,
             "final_train_components": None,
+            "final_train_rollout_components": None,
             "final_val_components": None,
             "stopped": True,
             "early_stopped": False,
@@ -432,8 +453,10 @@ def train_model(
             "validation_size": len(val_indices),
             "best_val_loss": best_val_loss,
             "final_train_loss": history[-1]["train_loss"],
+            "final_train_rollout_loss": history[-1].get("train_rollout_loss"),
             "final_val_loss": history[-1]["val_loss"],
             "final_train_components": _components_from_row("train", history[-1]),
+            "final_train_rollout_components": _components_from_row("train_rollout", history[-1]),
             "final_val_components": _components_from_row("val", history[-1]),
             "stopped": stopped,
             "early_stopped": early_stopped,
@@ -474,6 +497,23 @@ def resolve_device(requested: str) -> torch.device:
     if normalized not in {"cpu", "cuda"}:
         raise ValueError("device must be auto, cpu, or cuda")
     return torch.device(normalized)
+
+
+def _move_dataset_to_device_if_useful(
+    bundle,
+    device: torch.device,
+    num_workers: int,
+):
+    if device.type != "cuda" or num_workers != 0:
+        return bundle
+    x = bundle.x.to(device)
+    y = bundle.y.to(device)
+    return type(bundle)(
+        dataset=TensorDataset(x, y),
+        x=x,
+        y=y,
+        metadata={**bundle.metadata, "resident_device": str(device)},
+    )
 
 
 def _train_epoch(
@@ -961,6 +1001,7 @@ def _automatic_stop_reason(
     val_loss: float,
     stale_epochs: int,
     config: TrainingRunConfig,
+    gap_train_loss: float | None = None,
 ) -> str | None:
     if epoch < config.early_stopping_min_epochs:
         return None
@@ -977,7 +1018,7 @@ def _automatic_stop_reason(
     if config.stop_on_plateau and stale_epochs >= config.early_stopping_patience:
         return "plateau"
     if config.stop_on_overfit_gap and stale_epochs >= max(3, config.early_stopping_patience // 2):
-        safe_train_loss = max(train_loss, 1e-12)
+        safe_train_loss = max(gap_train_loss if gap_train_loss is not None else train_loss, 1e-12)
         if val_loss / safe_train_loss >= config.overfit_gap_ratio:
             return "overfit_gap"
     return None
