@@ -224,14 +224,20 @@ main {
 
 .panel {
   display: none;
-  animation: panelIn 0.35s var(--transition-slow);
+  opacity: 0;
+  transform: translateY(0);
+  transition: opacity 0.18s ease;
 }
 
-.panel.active { display: block; }
+.panel.active {
+  display: block;
+  opacity: 1;
+}
 
-@keyframes panelIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+@starting-style {
+  .panel.active {
+    opacity: 0;
+  }
 }
 
 h2 {
