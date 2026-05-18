@@ -39,6 +39,7 @@ from facerig.ui.telemetry import TelemetrySampler
 
 CONFIG_PATH = ROOT / "configs" / "train_config.yaml"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+MESH_DIR = ROOT / "mesh"
 
 
 class InferenceRequest(BaseModel):
@@ -180,6 +181,7 @@ training_job = TrainingJobState()
 
 app = FastAPI(title="FaceRig Lab", version="0.1.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/mesh", StaticFiles(directory=MESH_DIR), name="mesh")
 app.state.model_worker = ModelWorker()
 app.state.telemetry_sampler = TelemetrySampler()
 app.state.device_mode = "auto"

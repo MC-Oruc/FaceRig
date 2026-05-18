@@ -17,6 +17,10 @@ const state = {
   renderTimer: null,
   inferring: false,
   rig: null,
+  previewMode: "mesh",
+  meshUrl: "/mesh/ARKitMesh.glb",
+  gltfLoaderClass: null,
+  gltfLoaderPromise: null,
   lossChart: null,
   metricsChart: null,
   chartScale: "logarithmic",
@@ -402,6 +406,22 @@ function setupTabs() {
   });
 }
 
+function setupPreviewMode() {
+  const meshBtn = $("meshPreviewBtn");
+  const rigBtn = $("rigPreviewBtn");
+  if (!meshBtn || !rigBtn) return;
+
+  const setMode = (mode) => {
+    state.previewMode = mode;
+    meshBtn.classList.toggle("active", mode === "mesh");
+    rigBtn.classList.toggle("active", mode === "rig");
+    initRig();
+  };
+
+  meshBtn.addEventListener("click", () => setMode("mesh"));
+  rigBtn.addEventListener("click", () => setMode("rig"));
+}
+
 async function init() {
   setupTabs();
   const status = await api("/api/status");
@@ -412,6 +432,7 @@ async function init() {
   buildEmotionControls();
   setupButtons();
   connectTrainSocket();
+  setupPreviewMode();
   setupScaleToggles();
   if ($("styleA")) updateSliderFill($("styleA"));
   setupCollapsibles();
@@ -1338,6 +1359,9 @@ function initRig() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(container.clientWidth, container.clientHeight, false);
   renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = state.previewMode === "mesh" ? 0.92 : 1;
   
   // Remove only previous canvas, preserve hint overlay
   const existingCanvas = container.querySelector("canvas");
@@ -1346,7 +1370,16 @@ function initRig() {
   const root = new THREE.Group();
   scene.add(root);
 
-  // 1. Futuristic Cybernetic Grid Floor
+  if (state.previewMode === "mesh") {
+    addMeshStudioLighting(scene);
+  } else {
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+    scene.add(ambientLight);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    keyLight.position.set(2.5, 3.5, 4);
+    scene.add(keyLight);
+  }
+
   const gridHelper = new THREE.GridHelper(12, 24, 0x06b6d4, 0x334155);
   gridHelper.position.y = -1.2;
   gridHelper.position.z = -0.2;
@@ -1354,43 +1387,9 @@ function initRig() {
   gridHelper.material.transparent = true;
   scene.add(gridHelper);
 
-  // 2. Holographic Masculine 2D Head & Shoulders Blueprint (Anatomically Proportioned)
-  const headMat = new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.12 });
-  
-  // A. Properly Proportioned Closed Head Outline Loop (Z = -0.2)
-  const headPoints = [
-    new THREE.Vector3(0, -0.78, -0.2),      // Chin bottom
-    new THREE.Vector3(-0.25, -0.76, -0.2),  // Left Chin Corner (Broad masculine chin)
-    new THREE.Vector3(-0.82, -0.50, -0.2),  // Left Sharp Jaw Angle (Strong mandible)
-    new THREE.Vector3(-1.08, -0.05, -0.2),  // Left Cheek (Envelops eye tracking limits)
-    new THREE.Vector3(-1.06, 0.48, -0.2),   // Left Temple (Envelops eyebrow tracking limits)
-    new THREE.Vector3(-0.85, 0.96, -0.2),   // Left Square Forehead (Masculine hairline)
-    new THREE.Vector3(-0.42, 1.26, -0.2),   // Left Skull Crown
-    new THREE.Vector3(0, 1.32, -0.2),       // Top Crown Center
-    new THREE.Vector3(0.42, 1.26, -0.2),    // Right Skull Crown
-    new THREE.Vector3(0.85, 0.96, -0.2),    // Right Square Forehead
-    new THREE.Vector3(1.06, 0.48, -0.2),    // Right Temple
-    new THREE.Vector3(1.08, -0.05, -0.2),   // Right Cheek
-    new THREE.Vector3(0.82, -0.50, -0.2),   // Right Sharp Jaw Angle
-    new THREE.Vector3(0.25, -0.76, -0.2),   // Right Chin Corner
-    new THREE.Vector3(0, -0.78, -0.2),      // Back to Chin bottom
-  ];
-  const headGeom = new THREE.BufferGeometry().setFromPoints(headPoints);
-  scene.add(new THREE.Line(headGeom, headMat));
-
-  // B. Anatomically Anchored Neck & Shoulders Contour
-  const shoulderPoints = [
-    new THREE.Vector3(-1.7, -1.35, -0.2),   // Left Shoulder base
-    new THREE.Vector3(-0.8, -0.95, -0.2),   // Left Shoulder corner
-    new THREE.Vector3(-0.44, -0.95, -0.2),  // Left Neck base
-    new THREE.Vector3(-0.44, -0.58, -0.2),  // Left Neck top (Connects cleanly under jaw)
-    new THREE.Vector3(0.44, -0.58, -0.2),   // Right Neck top
-    new THREE.Vector3(0.44, -0.95, -0.2),   // Right Neck base
-    new THREE.Vector3(0.8, -0.95, -0.2),    // Right Shoulder corner
-    new THREE.Vector3(1.7, -1.35, -0.2),    // Right Shoulder base
-  ];
-  const shoulderGeom = new THREE.BufferGeometry().setFromPoints(shoulderPoints);
-  scene.add(new THREE.Line(shoulderGeom, headMat));
+  if (state.previewMode === "rig") {
+    addBlueprintRig(scene);
+  }
 
   let mode = null;
   let lastX = 0;
@@ -1469,6 +1468,9 @@ function initRig() {
     materials: createRigMaterials(),
     pointGeometry: new THREE.SphereGeometry(0.026, 8, 6),
     dynamicSegments: null,
+    meshRoot: null,
+    morphMeshes: [],
+    meshLoading: false,
     renderPending: false,
     lastRenderAt: 0,
     minFrameMs: 1000 / 30,
@@ -1476,9 +1478,69 @@ function initRig() {
   updateRig();
 }
 
+function addBlueprintRig(scene) {
+  const headMat = new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.12 });
+  const headPoints = [
+    new THREE.Vector3(0, -0.78, -0.2),
+    new THREE.Vector3(-0.25, -0.76, -0.2),
+    new THREE.Vector3(-0.82, -0.50, -0.2),
+    new THREE.Vector3(-1.08, -0.05, -0.2),
+    new THREE.Vector3(-1.06, 0.48, -0.2),
+    new THREE.Vector3(-0.85, 0.96, -0.2),
+    new THREE.Vector3(-0.42, 1.26, -0.2),
+    new THREE.Vector3(0, 1.32, -0.2),
+    new THREE.Vector3(0.42, 1.26, -0.2),
+    new THREE.Vector3(0.85, 0.96, -0.2),
+    new THREE.Vector3(1.06, 0.48, -0.2),
+    new THREE.Vector3(1.08, -0.05, -0.2),
+    new THREE.Vector3(0.82, -0.50, -0.2),
+    new THREE.Vector3(0.25, -0.76, -0.2),
+    new THREE.Vector3(0, -0.78, -0.2),
+  ];
+  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(headPoints), headMat));
+
+  const shoulderPoints = [
+    new THREE.Vector3(-1.7, -1.35, -0.2),
+    new THREE.Vector3(-0.8, -0.95, -0.2),
+    new THREE.Vector3(-0.44, -0.95, -0.2),
+    new THREE.Vector3(-0.44, -0.58, -0.2),
+    new THREE.Vector3(0.44, -0.58, -0.2),
+    new THREE.Vector3(0.44, -0.95, -0.2),
+    new THREE.Vector3(0.8, -0.95, -0.2),
+    new THREE.Vector3(1.7, -1.35, -0.2),
+  ];
+  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(shoulderPoints), headMat));
+}
+
+function addMeshStudioLighting(scene) {
+  const hemi = new THREE.HemisphereLight(0xdce8ff, 0x263241, 0.58);
+  scene.add(hemi);
+
+  const key = new THREE.DirectionalLight(0xffffff, 2.7);
+  key.position.set(-2.6, 3.4, 3.8);
+  scene.add(key);
+
+  const fill = new THREE.DirectionalLight(0x9fd8ff, 0.75);
+  fill.position.set(3.4, 1.3, 2.1);
+  scene.add(fill);
+
+  const rim = new THREE.DirectionalLight(0xffffff, 2.15);
+  rim.position.set(0.0, 2.3, -3.4);
+  scene.add(rim);
+
+  const lower = new THREE.DirectionalLight(0xffd7a0, 0.38);
+  lower.position.set(0.0, -1.8, 2.2);
+  scene.add(lower);
+}
+
 function updateRig() {
   const rig = state.rig;
   if (!rig) return;
+  if (state.previewMode === "mesh") {
+    updateMeshPreview(rig);
+    return;
+  }
+
   const segments = [];
   drawRigLines(rig.materials, (points, material, pointMaterial) => {
     segments.push({ points, material, pointMaterial });
@@ -1493,6 +1555,110 @@ function updateRig() {
     syncRigSegment(rig.dynamicSegments[index], segment);
   });
   renderRig();
+}
+
+function loadGltfLoaderClass() {
+  if (state.gltfLoaderClass) return Promise.resolve(state.gltfLoaderClass);
+  if (!state.gltfLoaderPromise) {
+    state.gltfLoaderPromise = import("https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js")
+      .then((module) => {
+        state.gltfLoaderClass = module.GLTFLoader;
+        return state.gltfLoaderClass;
+      });
+  }
+  return state.gltfLoaderPromise;
+}
+
+function updateMeshPreview(rig) {
+  if (!rig.meshRoot) {
+    if (!rig.meshLoading) {
+      loadMeshPreview(rig);
+    }
+    renderRig();
+    return;
+  }
+  applyMeshBlendshapes(rig);
+  renderRig();
+}
+
+async function loadMeshPreview(rig) {
+  rig.meshLoading = true;
+  try {
+    const Loader = await loadGltfLoaderClass();
+    const loader = new Loader();
+    const gltf = await loader.loadAsync(state.meshUrl);
+    if (state.rig !== rig || state.previewMode !== "mesh") return;
+
+    rig.meshRoot = gltf.scene;
+    rig.root.add(rig.meshRoot);
+    normalizeMeshPreview(rig.meshRoot);
+    prepareMeshPreviewSurface(rig.meshRoot);
+    rig.morphMeshes = collectMorphMeshes(rig.meshRoot);
+    applyMeshBlendshapes(rig);
+    renderRig();
+  } catch (error) {
+    const info = $("frameInfo");
+    if (info) info.innerHTML = `<div class="muted">Mesh load failed: ${escapeHtml(error.message)}</div>`;
+  } finally {
+    rig.meshLoading = false;
+  }
+}
+
+function normalizeMeshPreview(meshRoot) {
+  const box = new THREE.Box3().setFromObject(meshRoot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  const maxAxis = Math.max(size.x, size.y, size.z) || 1;
+  const scale = 2.35 / maxAxis;
+  meshRoot.scale.setScalar(scale);
+  meshRoot.position.set(-center.x * scale, -center.y * scale - 0.02, -center.z * scale);
+}
+
+function collectMorphMeshes(meshRoot) {
+  const meshes = [];
+  meshRoot.traverse((object) => {
+    if (object.isMesh && object.morphTargetDictionary && object.morphTargetInfluences) {
+      meshes.push(object);
+    }
+  });
+  return meshes;
+}
+
+function prepareMeshPreviewSurface(meshRoot) {
+  meshRoot.traverse((object) => {
+    if (!object.isMesh) return;
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xd2d5d2,
+      roughness: 0.82,
+      metalness: 0.0,
+      envMapIntensity: 0.35,
+    });
+    object.material = material;
+    object.geometry.computeVertexNormals();
+  });
+}
+
+function applyMeshBlendshapes(rig) {
+  rig.morphMeshes.forEach((mesh) => {
+    Object.entries(mesh.morphTargetDictionary).forEach(([name, index]) => {
+      const value = blendshapeValueForMorph(name);
+      if (value !== null) {
+        mesh.morphTargetInfluences[index] = value;
+      }
+    });
+  });
+}
+
+function blendshapeValueForMorph(name) {
+  if (name === "mouthUpperUpLeft" || name === "mouthUpperUpRight") {
+    return v("mouthUpperUp");
+  }
+  if (state.blendshapeNames.includes(name)) {
+    return v(name);
+  }
+  return null;
 }
 
 function createRigMaterials() {

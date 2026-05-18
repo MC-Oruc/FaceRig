@@ -96,7 +96,13 @@
         </section>
 
         <section class="preview-panel card">
-          <h2>3D Viewport</h2>
+          <div class="panel-heading-row">
+            <h2>3D Viewport</h2>
+            <div class="preview-mode-toggle" aria-label="3D preview mode">
+              <button id="meshPreviewBtn" class="active" type="button">Mesh</button>
+              <button id="rigPreviewBtn" type="button">Rig</button>
+            </div>
+          </div>
           <div id="rigContainer">
             <div id="rigHint" class="rig-hint">
               <span>Drag: Orbit</span>
@@ -215,6 +221,13 @@
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
   <script src="/static/app.js?v=20260517-train-ws"></script>
 </body>
