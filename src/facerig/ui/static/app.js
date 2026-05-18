@@ -438,14 +438,14 @@ function renderTrainingLogs(compactData) {
 
 function stopReasonLabel(reason) {
   const labels = {
-    target_val_loss: "TARGET VAL LOSS",
-    target_train_loss: "TARGET TRAIN LOSS",
-    divergence_loss: "DIVERGENCE",
-    plateau: "PLATEAU",
-    overfit_gap: "OVERFIT",
-    aborted: "ABORTED",
+    target_val_loss: "Target Val Loss",
+    target_train_loss: "Target Train Loss",
+    divergence_loss: "Divergence Loss",
+    plateau: "Plateau",
+    overfit_gap: "Overfit Gap",
+    aborted: "Aborted",
   };
-  return labels[reason] || "TRIGGERED";
+  return labels[reason] || String(reason || "Triggered").replace(/_/g, " ");
 }
 
 function setupTabs() {
@@ -1136,9 +1136,156 @@ async function exportOnnx() {
 async function loadMetrics() {
   const data = await api("/api/metrics");
   const diagnosis = await api("/api/diagnosis");
-  renderMetricsDetails(data);
+  renderMetricsDetails(data, diagnosis);
   renderDiagnosis(diagnosis);
   drawMetrics(data.history || []);
+}
+
+function infoDot(text) {
+  return `<span class="info-dot" tabindex="0" data-info="${escapeHtml(text)}">i</span>`;
+}
+
+function formatExp(value, digits = 5) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric.toExponential(digits) : "—";
+}
+
+function formatFixed(value, digits = 2) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric.toFixed(digits) : "—";
+}
+
+function pathName(value) {
+  if (!value) return "—";
+  return String(value).split(/[\\/]/).pop() || String(value);
+}
+
+function statusFromMetrics(data) {
+  if (data.stopped && data.stop_reason === "aborted") {
+    return { text: "Aborted", className: "stopped", note: "Run kullanıcı tarafından durduruldu." };
+  }
+  if (data.early_stopped) {
+    return {
+      text: "Early Stopped",
+      className: "early",
+      note: `${stopReasonLabel(data.stop_reason)} nedeniyle otomatik durdu.`,
+    };
+  }
+  if (data.stopped) {
+    return { text: "Stopped", className: "stopped", note: "Run tamamlanmadan durdu." };
+  }
+  return { text: "Finished", className: "finished", note: "Planlanan eğitim tamamlandı." };
+}
+
+function metricCard(label, value, info, extraClass = "") {
+  return `
+    <div class="metric-card analytics-card ${extraClass}">
+      <span>${label} ${infoDot(info)}</span>
+      <strong>${value}</strong>
+    </div>
+  `;
+}
+
+function detailRow(label, value, info = "", title = "") {
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+  return `
+    <div class="detail-row">
+      <span class="detail-label">${label}${info ? ` ${infoDot(info)}` : ""}</span>
+      <span class="detail-val font-mono"${titleAttr}>${value}</span>
+    </div>
+  `;
+}
+
+function buildAnalyticsReport(data, diagnosis) {
+  const diagMetrics = diagnosis && diagnosis.metrics ? diagnosis.metrics : {};
+  const bestVal = Number(data.best_val_loss);
+  const finalTrain = Number(data.final_train_loss);
+  const finalVal = Number(data.final_val_loss);
+  const targetVal = Number(data.training_config?.target_val_loss ?? diagMetrics.target_val_loss);
+  const gapRatio = Number.isFinite(diagMetrics.loss_gap_ratio)
+    ? Number(diagMetrics.loss_gap_ratio)
+    : finalVal / Math.max(finalTrain, 1e-10);
+  const bestToTarget = Number.isFinite(diagMetrics.best_val_to_target)
+    ? Number(diagMetrics.best_val_to_target)
+    : bestVal / Math.max(targetVal, 1e-10);
+  const status = diagnosis?.overall_status || "no_data";
+  const stopReason = data.stop_reason ? stopReasonLabel(data.stop_reason) : "—";
+  const trend = diagMetrics.val_loss_trend || "—";
+
+  const verdictMap = {
+    healthy: "Kabul edilebilir",
+    warning: "Dikkat gerekli",
+    critical: "Kabul edilemez",
+    no_data: "Veri yok",
+    insufficient_data: "Yetersiz veri",
+  };
+  const verdictClass = safeClassToken(status, ["healthy", "warning", "critical"], "warning");
+  const suggestions = [];
+  if (data.early_stopped && data.stop_reason === "overfit_gap") {
+    suggestions.push("Overfit Gap var. Daha fazla/çeşitli veri, daha güçlü regularization veya daha erken checkpoint denenmeli.");
+  }
+  if (Number.isFinite(bestToTarget) && bestToTarget > 1) {
+    suggestions.push("Best Val Loss hedefi geçememiş. Learning rate, dataset kalitesi ve model kapasitesi tekrar denenmeli.");
+  }
+  if (Number.isFinite(gapRatio) && gapRatio >= Number(data.training_config?.overfit_gap_ratio || 4)) {
+    suggestions.push("Train/Val Gap yüksek. Model train verisini iyi ezberliyor, validation tarafına iyi genellemiyor.");
+  }
+  if (suggestions.length === 0) {
+    suggestions.push("Mevcut run sağlıklı görünüyor. Yine de yeni data ile validation kontrolü yap.");
+  }
+
+  const rows = [
+    {
+      label: "Best Val Loss",
+      value: formatExp(bestVal, 5),
+      text: Number.isFinite(bestToTarget)
+        ? `Target'a gore ${bestToTarget.toFixed(2)}x. 1.00x altina inerse hedef gecilmis olur.`
+        : "Validation için en iyi kayıtlı loss.",
+    },
+    {
+      label: "Final Train / Val Loss",
+      value: `${formatExp(finalTrain, 5)} / ${formatExp(finalVal, 5)}`,
+      text: "Train düşük, Val yüksek kalırsa model genelleme yapmakta zorlanır.",
+    },
+    {
+      label: "Gap Ratio",
+      value: `${formatFixed(gapRatio, 2)}x`,
+      text: Number.isFinite(gapRatio)
+        ? `${gapRatio.toFixed(2)}x fark var. Bu deger buyudukce overfit riski artar.`
+        : "Val Loss / Train Loss orani.",
+    },
+    {
+      label: "Stop Reason",
+      value: stopReason,
+      text: data.early_stopped ? "Run otomatik durduruldu; bu bilgi nihai yorumu etkiler." : "Otomatik durma yok.",
+    },
+    {
+      label: "Val Trend",
+      value: escapeHtml(trend),
+      text: "Validation loss son epochlarda artıyor, düşüyor veya stabil mi onu gösterir.",
+    },
+  ];
+
+  return `
+    <div class="analytics-report">
+      <div class="history-header">
+        <h2>Otomatik Model Raporu</h2>
+        <span class="diagnosis-badge ${verdictClass}"><span class="diagnosis-dot"></span>${verdictMap[status] || status}</span>
+      </div>
+      <div class="report-summary">${escapeHtml(diagnosis?.summary || "Analiz için yeterli diagnosis verisi yok.")}</div>
+      <div class="report-lines">
+        ${rows.map((row) => `
+          <div class="report-line">
+            <strong>${row.label}: <span class="font-mono">${row.value}</span></strong>
+            <span>${escapeHtml(row.text)}</span>
+          </div>
+        `).join("")}
+      </div>
+      <div class="report-final"><strong>Nihai değerlendirme:</strong> ${verdictMap[status] || "Belirsiz"}.</div>
+      <div class="report-final"><strong>Öneriler:</strong> ${suggestions.map(escapeHtml).join(" ")}</div>
+      <div class="report-footnote muted">Not: F1 Score, Precision ve Recall sınıflandırma metrikleridir. Bu model float blendshape regresyonu yaptığı için burada ana karar metrikleri Loss, Gap, Trend ve Target durumudur.</div>
+    </div>
+  `;
 }
 
 function renderLossComponentGrid(data) {
@@ -1156,14 +1303,13 @@ function renderLossComponentGrid(data) {
   if (!hasComponents) return "";
 
   const cards = names.map((name) => {
-    const trainValue = train[name] != null ? Number(train[name]).toExponential(3) : "-";
-    const valValue = val[name] != null ? Number(val[name]).toExponential(3) : "-";
-    return `
-      <div class="metric-card">
-        <span>${labels[name]}</span>
-        <strong>${trainValue} / ${valValue}</strong>
-      </div>
-    `;
+    const trainValue = train[name] != null ? Number(train[name]).toExponential(3) : "—";
+    const valValue = val[name] != null ? Number(val[name]).toExponential(3) : "—";
+    return metricCard(
+      labels[name],
+      `${trainValue} / ${valValue}`,
+      `${labels[name]} component loss. Ilk deger train, ikinci deger validation sonucudur.`,
+    );
   }).join("");
 
   return `
@@ -1176,68 +1322,94 @@ function renderLossComponentGrid(data) {
   `;
 }
 
-function renderMetricsDetails(data) {
+function renderMetricsDetails(data, diagnosis) {
   const container = $("metricsDetails");
   if (!container) return;
   
   if (!data || !data.exists) {
-    container.innerHTML = `<div class="muted">No historical training data found. Start training in the Pipeline tab to generate metrics.</div>`;
+    container.innerHTML = `<div class="muted">Geçmiş training verisi yok. Metrics üretmek için Pipeline tabından training başlat.</div>`;
     return;
   }
 
-  const bestValLoss = data.best_val_loss ? Number(data.best_val_loss).toExponential(5) : "—";
-  const finalTrainLoss = data.final_train_loss ? Number(data.final_train_loss).toExponential(5) : "—";
-  const finalValLoss = data.final_val_loss ? Number(data.final_val_loss).toExponential(5) : "—";
-  const trainSize = data.train_size ? Number(data.train_size).toLocaleString() : "—";
-  const valSize = data.validation_size ? Number(data.validation_size).toLocaleString() : "—";
-  
-  let statusText = "Finished";
-  let statusClass = "status-finished";
-  if (data.stopped) {
-    statusText = "Stopped";
-    statusClass = "status-stopped";
-  }
+  const bestValLoss = formatExp(data.best_val_loss, 5);
+  const finalTrainLoss = formatExp(data.final_train_loss, 5);
+  const finalValLoss = formatExp(data.final_val_loss, 5);
+  const trainSize = data.train_size != null ? Number(data.train_size).toLocaleString() : "—";
+  const valSize = data.validation_size != null ? Number(data.validation_size).toLocaleString() : "—";
+  const cfg = data.training_config || {};
+  const diagMetrics = diagnosis?.metrics || {};
+  const statusInfo = statusFromMetrics(data);
+  const gapRatio = diagMetrics.loss_gap_ratio != null ? `${Number(diagMetrics.loss_gap_ratio).toFixed(2)}x` : "—";
+  const targetProgress = diagMetrics.best_val_to_target != null ? `${Number(diagMetrics.best_val_to_target).toFixed(2)}x` : "—";
+  const runId = data.run_id ? escapeHtml(data.run_id) : "—";
+  const lastCheckpoint = pathName(data.last_training_checkpoint);
 
   const summaryHtml = `
-    <div class="metrics-summary-grid">
-      <div class="metric-card">
-        <span>Status</span>
-        <strong class="${statusClass}">${statusText}</strong>
-      </div>
-      <div class="metric-card">
-        <span>Epochs Completed</span>
-        <strong>${data.completed_epochs || 0} / ${data.epochs || 0}</strong>
-      </div>
-      <div class="metric-card">
-        <span>Best Val Loss</span>
-        <strong class="text-amber">${bestValLoss}</strong>
-      </div>
-      <div class="metric-card">
-        <span>Final Train / Val Loss</span>
-        <strong>${finalTrainLoss} / ${finalValLoss}</strong>
-      </div>
-      <div class="metric-card">
-        <span>Device / Dataset</span>
-        <strong>${data.device ? data.device.toUpperCase() : "N/A"} (${trainSize} / ${valSize})</strong>
-      </div>
+    <div class="metrics-summary-grid analytics-priority-grid">
+      ${metricCard("Status", `<span class="status-pill ${statusInfo.className}">${statusInfo.text}</span>`, `Run durumu. ${statusInfo.note}`)}
+      ${metricCard("Epochs", `${data.completed_epochs || 0} / ${data.epochs || 0}`, "Tamamlanan epoch / planlanan epoch. Erken durduysa toplamdan küçük olur.")}
+      ${metricCard("Best Val Loss", bestValLoss, "Validation setinde görülen en iyi loss. Düşük olması iyi.", "highlight")}
+      ${metricCard("Final Train / Val Loss", `${finalTrainLoss} / ${finalValLoss}`, "Son epoch train ve validation loss değeri. Aradaki fark genelleme kalitesini gösterir.")}
+      ${metricCard("Gap Ratio", gapRatio, "Val Loss / Train Loss. Büyük değer overfit riskini gösterir.")}
+      ${metricCard("Target Progress", targetProgress, "Best Val Loss / Target Val Loss. 1.00x altina inerse hedef gecilmis olur.")}
+      ${metricCard("Device / Dataset", `${data.device ? data.device.toUpperCase() : "N/A"} (${trainSize} / ${valSize})`, "Training device ve train/validation örnek sayısı.")}
+      ${metricCard("Checkpoint", escapeHtml(lastCheckpoint), "Son training checkpoint. Resume için kullanılabilir.")}
     </div>
+  `;
+
+  const detailHtml = `
+    <details class="analytics-details">
+      <summary>Diğer Run Detayları</summary>
+      <div class="analytics-detail-grid">
+        <div class="dataset-meta-panel">
+          ${detailRow("Run ID", runId, "Bu training run için okunabilir kimlik.")}
+          ${detailRow("Run Signature", escapeHtml(String(data.run_signature || "—").slice(0, 18)), "Config/dataset imzası. Checkpoint uyumluluğu için kullanılır.", data.run_signature || "")}
+          ${detailRow("Stop Reason", escapeHtml(stopReasonLabel(data.stop_reason)), "Early stop veya manual stop nedeni.")}
+          ${detailRow("Resume Checkpoint", escapeHtml(pathName(data.resume_checkpoint)), "Bu run hangi checkpoint uzerinden devam etti.", data.resume_checkpoint || "")}
+          ${detailRow("Metrics Path", escapeHtml(pathName(data.path)), "Analytics verisinin okundugu JSON dosyasi.", data.path || "")}
+        </div>
+        <div class="dataset-meta-panel">
+          ${detailRow("Batch Size", escapeHtml(cfg.batch_size ?? "—"), "Her optimizer step için kullanılan batch sayısı.")}
+          ${detailRow("Learning Rate", escapeHtml(cfg.learning_rate ?? "—"), "Optimizer adım büyüklüğü. Çok yüksekse instability yapabilir.")}
+          ${detailRow("Weight Decay", escapeHtml(cfg.weight_decay ?? "—"), "Regularization. Overfit'i azaltmaya yardım eder.")}
+          ${detailRow("Sequence Window", escapeHtml(cfg.sequence_window ?? "—"), "Modelin tek seferde gördüğü frame penceresi.")}
+          ${detailRow("Teacher Forcing Final", escapeHtml(cfg.final_teacher_forcing_ratio ?? "—"), "Training sonunda ground-truth önceki frame kullanım oranı.")}
+        </div>
+        <div class="dataset-meta-panel">
+          ${detailRow("Hidden Size", escapeHtml(cfg.hidden_size ?? "—"), "GRU iç kapasitesi. Düşükse underfit, yüksekse overfit olabilir.")}
+          ${detailRow("Input / Output", `${escapeHtml(cfg.input_size ?? "—")} / ${escapeHtml(cfg.output_size ?? "—")}`, "Input feature sayısı / output blendshape sayısı.")}
+          ${detailRow("Seed", escapeHtml(cfg.seed ?? "—"), "Split ve training tekrar edilebilirliği için random seed.")}
+          ${detailRow("Target Val Loss", escapeHtml(cfg.target_val_loss ?? "—"), "Validation için hedef loss.")}
+          ${detailRow("Overfit Gap Limit", escapeHtml(cfg.overfit_gap_ratio ?? "—"), "Gap Ratio bu sınırı aşarsa overfit kabul edilir.")}
+        </div>
+      </div>
+    </details>
   `;
 
   const history = data.history || [];
   let tableRowsHtml = "";
   
   if (history.length === 0) {
-    tableRowsHtml = `<tr><td colspan="5" class="text-center muted">No epoch history recorded.</td></tr>`;
+    tableRowsHtml = `<tr><td colspan="7" class="text-center muted">Epoch history kaydı yok.</td></tr>`;
   } else {
     // Show epochs in reverse order (newest/last epoch first) to let the user see the final results immediately
     const reversedHistory = [...history].reverse();
     tableRowsHtml = reversedHistory.map((row) => {
-      const trainL = Number.isFinite(row.train_loss) ? Number(row.train_loss).toExponential(6) : "—";
-      const valL = Number.isFinite(row.val_loss) ? Number(row.val_loss).toExponential(6) : "—";
-      const bestValL = Number.isFinite(row.best_val_loss) ? Number(row.best_val_loss).toExponential(6) : "—";
+      const trainL = Number.isFinite(Number(row.train_loss)) ? Number(row.train_loss).toExponential(6) : "—";
+      const valL = Number.isFinite(Number(row.val_loss)) ? Number(row.val_loss).toExponential(6) : "—";
+      const bestValL = Number.isFinite(Number(row.best_val_loss)) ? Number(row.best_val_loss).toExponential(6) : "—";
+      const teacherForcing = row.teacher_forcing_ratio != null ? Number(row.teacher_forcing_ratio).toFixed(3) : "—";
+      const elapsed = row.elapsed_seconds != null ? fmtDuration(row.elapsed_seconds) : "—";
       
-      const statusClass = row.stopped ? "stopped" : "finished";
-      const statusText = row.stopped ? "Stopped" : "Normal";
+      let rowStatusClass = "finished";
+      let rowStatusText = "Normal";
+      if (row.early_stopped) {
+        rowStatusClass = "early";
+        rowStatusText = stopReasonLabel(row.stop_reason);
+      } else if (row.stopped) {
+        rowStatusClass = "stopped";
+        rowStatusText = "Stopped";
+      }
       
       return `
         <tr>
@@ -1245,7 +1417,9 @@ function renderMetricsDetails(data) {
           <td class="font-mono text-cyan">${trainL}</td>
           <td class="font-mono text-cyan">${valL}</td>
           <td class="font-mono text-amber">${bestValL}</td>
-          <td><span class="status-pill ${statusClass}">${statusText}</span></td>
+          <td class="font-mono">${teacherForcing}</td>
+          <td class="font-mono">${elapsed}</td>
+          <td><span class="status-pill ${rowStatusClass}">${rowStatusText}</span></td>
         </tr>
       `;
     }).join("");
@@ -1266,6 +1440,8 @@ function renderMetricsDetails(data) {
               <th>Train Loss</th>
               <th>Val Loss</th>
               <th>Best Val Loss</th>
+              <th>Teacher Forcing</th>
+              <th>Elapsed</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -1277,7 +1453,7 @@ function renderMetricsDetails(data) {
     </div>
   `;
 
-  container.innerHTML = summaryHtml + renderLossComponentGrid(data) + historyHtml;
+  container.innerHTML = summaryHtml + buildAnalyticsReport(data, diagnosis) + detailHtml + renderLossComponentGrid(data) + historyHtml;
 }
 
 function drawLoss(rows) {

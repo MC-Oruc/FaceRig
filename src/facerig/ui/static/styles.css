@@ -1124,6 +1124,12 @@ pre {
   border: 1px solid rgba(168, 85, 247, 0.2);
 }
 
+.status-pill.early {
+  background: rgba(251, 191, 36, 0.1) !important;
+  color: var(--accent-amber) !important;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+}
+
 .status-pill.running {
   background: rgba(6, 182, 212, 0.1) !important;
   color: var(--accent-cyan) !important;
@@ -1142,6 +1148,161 @@ pre {
   grid-template-columns: repeat(5, 1fr);
   gap: 12px;
   margin-bottom: 20px;
+}
+
+.analytics-priority-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.analytics-card span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.analytics-card strong {
+  overflow-wrap: anywhere;
+}
+
+.info-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: var(--text-muted);
+  background: rgba(15, 23, 42, 0.8);
+  font-size: 0.625rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: help;
+}
+
+.info-dot:hover,
+.info-dot:focus {
+  color: var(--accent-cyan);
+  border-color: rgba(6, 182, 212, 0.7);
+  outline: none;
+}
+
+.info-dot::after {
+  content: attr(data-info);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  width: min(260px, 70vw);
+  transform: translateX(-50%) translateY(4px);
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: var(--radius-sm);
+  background: rgba(2, 6, 23, 0.98);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-md);
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-family: 'Inter', sans-serif;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  text-align: left;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.info-dot:hover::after,
+.info-dot:focus::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.analytics-report {
+  margin: 2px 0 20px;
+  padding: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: var(--radius-md);
+  background: rgba(7, 13, 26, 0.42);
+}
+
+.report-summary {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.report-lines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.report-line {
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: rgba(2, 6, 23, 0.28);
+}
+
+.report-line strong,
+.report-line span {
+  display: block;
+}
+
+.report-line strong {
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  margin-bottom: 4px;
+}
+
+.report-line span {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.report-final {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+
+.report-footnote {
+  margin-top: 8px;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.analytics-details {
+  margin-bottom: 20px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-md);
+  background: rgba(2, 6, 23, 0.24);
+}
+
+.analytics-details summary {
+  padding: 10px 12px;
+  color: var(--accent-amber);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.analytics-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0 12px 12px;
 }
 
 .text-amber {
@@ -1496,6 +1657,10 @@ canvas {
   .metrics-summary-grid {
     grid-template-columns: repeat(3, 1fr);
   }
+  .analytics-priority-grid,
+  .analytics-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
@@ -1515,6 +1680,11 @@ canvas {
     grid-template-columns: repeat(2, 1fr);
   }
   .metrics-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .analytics-priority-grid,
+  .analytics-detail-grid,
+  .report-lines {
     grid-template-columns: 1fr;
   }
 }

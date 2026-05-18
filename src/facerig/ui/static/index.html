@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20260518-model-toggle">
+  <link rel="stylesheet" href="/static/styles.css?v=20260518-analytics-report">
 </head>
 <body>
   <header class="topbar">
@@ -208,7 +208,7 @@
     <section id="metrics" class="panel">
       <div class="card">
         <div class="chart-header">
-          <h2>Historical Analytics</h2>
+          <h2>Geçmiş Analytics</h2>
           <div class="scale-toggle">
             <button class="scale-btn active" data-scale="logarithmic" title="Logarithmic Scale">LOG</button>
             <button class="scale-btn" data-scale="linear" title="Linear Scale">LIN</button>
@@ -217,9 +217,9 @@
         <div class="viz-row"><canvas id="metricsCanvas" width="920" height="320"></canvas></div>
       </div>
       <div class="card">
-        <h2>Training Run Summary & Details</h2>
+        <h2>Training Run Özeti & Detayları</h2>
         <div id="metricsDetails">
-          <div class="loading-state muted">Loading analytics...</div>
+          <div class="loading-state muted">Analytics yükleniyor...</div>
         </div>
       </div>
     </section>
@@ -234,6 +234,6 @@
     }
   </script>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="/static/app.js?v=20260518-model-toggle"></script>
+  <script src="/static/app.js?v=20260518-analytics-report"></script>
 </body>
 </html>
