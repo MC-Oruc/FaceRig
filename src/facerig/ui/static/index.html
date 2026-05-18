@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20260517-train-ws">
+  <link rel="stylesheet" href="/static/styles.css?v=20260518-model-toggle">
 </head>
 <body>
   <header class="topbar">
@@ -162,11 +162,11 @@
             <div class="input-group"><label>Min Delta<input id="earlyMinDelta" type="number" min="0" max="1" value="0.00001" step="0.00001"></label></div>
             <div class="input-group"><label>Divergence<input id="divergenceLoss" type="number" min="0" max="10" value="0.25" step="0.01"></label></div>
             <div class="input-group"><label>Overfit Ratio<input id="overfitGapRatio" type="number" min="1" max="100" value="4" step="0.1"></label></div>
-            <div class="input-group"><label><input id="stopOnTargetVal" type="checkbox" checked> Stop Val Target</label></div>
-            <div class="input-group"><label><input id="stopOnTargetTrain" type="checkbox"> Stop Train Target</label></div>
-            <div class="input-group"><label><input id="stopOnDivergence" type="checkbox" checked> Stop Divergence</label></div>
-            <div class="input-group"><label><input id="stopOnPlateau" type="checkbox" checked> Stop Plateau</label></div>
-            <div class="input-group"><label><input id="stopOnOverfit" type="checkbox" checked> Stop Overfit</label></div>
+            <label class="toggle-field"><input id="stopOnTargetVal" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Val Target</span></label>
+            <label class="toggle-field"><input id="stopOnTargetTrain" type="checkbox"><span class="toggle-switch"></span><span>Stop Train Target</span></label>
+            <label class="toggle-field"><input id="stopOnDivergence" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Divergence</span></label>
+            <label class="toggle-field"><input id="stopOnPlateau" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Plateau</span></label>
+            <label class="toggle-field"><input id="stopOnOverfit" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Overfit</span></label>
           </div>
         </div>
       </div>
@@ -234,6 +234,6 @@
     }
   </script>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="/static/app.js?v=20260517-train-ws"></script>
+  <script src="/static/app.js?v=20260518-model-toggle"></script>
 </body>
 </html>
