@@ -1193,6 +1193,9 @@ function renderDiagnosis(diag) {
 }
 
 async function exportOnnx() {
+  const exportSection = document.getElementById("exportSection");
+  if (exportSection) exportSection.style.display = "block";
+  document.getElementById("exportInfo").textContent = "Exporting...";
   setJson("exportInfo", await api("/api/export", { method: "POST", body: JSON.stringify({}) }));
 }
 

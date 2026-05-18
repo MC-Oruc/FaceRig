@@ -157,24 +157,36 @@
           </div>
           <div class="auto-stop-form">
             <div class="form-subhead">Auto Stop Kuralları</div>
-            <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.002" step="0.0001"></label></div>
-            <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.0006" step="0.0001"></label></div>
-            <div class="input-group"><label>Min Epochs<input id="earlyMinEpochs" type="number" min="1" max="1000" value="40"></label></div>
-            <div class="input-group"><label>Patience<input id="earlyPatience" type="number" min="1" max="400" value="30"></label></div>
-            <div class="input-group"><label>Min Delta<input id="earlyMinDelta" type="number" min="0" max="1" value="0.00001" step="0.00001"></label></div>
-            <div class="input-group"><label>Divergence<input id="divergenceLoss" type="number" min="0" max="10" value="0.25" step="0.01"></label></div>
-            <div class="input-group"><label>Overfit Ratio<input id="overfitGapRatio" type="number" min="1" max="100" value="4" step="0.1"></label></div>
-            <label class="toggle-field"><input id="stopOnTargetVal" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Val Target</span></label>
-            <label class="toggle-field"><input id="stopOnTargetTrain" type="checkbox"><span class="toggle-switch"></span><span>Stop Train Target</span></label>
-            <label class="toggle-field"><input id="stopOnDivergence" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Divergence</span></label>
-            <label class="toggle-field"><input id="stopOnPlateau" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Plateau</span></label>
-            <label class="toggle-field"><input id="stopOnOverfit" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Overfit</span></label>
+            <div class="rule-group">
+              <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.002" step="0.0001"></label></div>
+              <label class="toggle-field"><input id="stopOnTargetVal" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Val Target</span></label>
+            </div>
+            <div class="rule-group">
+              <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.0006" step="0.0001"></label></div>
+              <label class="toggle-field"><input id="stopOnTargetTrain" type="checkbox"><span class="toggle-switch"></span><span>Stop Train Target</span></label>
+            </div>
+            <div class="rule-group">
+              <div class="input-group"><label>Patience<input id="earlyPatience" type="number" min="1" max="400" value="30"></label></div>
+              <label class="toggle-field"><input id="stopOnPlateau" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Plateau</span></label>
+            </div>
+            <div class="rule-group">
+              <div class="input-group"><label>Divergence<input id="divergenceLoss" type="number" min="0" max="10" value="0.25" step="0.01"></label></div>
+              <label class="toggle-field"><input id="stopOnDivergence" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Divergence</span></label>
+            </div>
+            <div class="rule-group">
+              <div class="input-group"><label>Overfit Ratio<input id="overfitGapRatio" type="number" min="1" max="100" value="4" step="0.1"></label></div>
+              <label class="toggle-field"><input id="stopOnOverfit" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Overfit</span></label>
+            </div>
+            <div class="rule-group">
+              <div class="input-group"><label>Min Delta<input id="earlyMinDelta" type="number" min="0" max="1" value="0.00001" step="0.00001"></label></div>
+              <div class="input-group"><label>Min Epochs<input id="earlyMinEpochs" type="number" min="1" max="1000" value="40"></label></div>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="bottom-row">
-        <div class="section-card bottom-left">
+        <div class="card bottom-left">
           <div class="chart-header">
             <h2>Live Loss</h2>
             <div class="scale-toggle">
@@ -182,9 +194,9 @@
               <button class="scale-btn" data-scale="linear" title="Linear Scale">LIN</button>
             </div>
           </div>
-          <div class="viz-row"><canvas id="lossCanvas" width="920" height="240"></canvas></div>
+          <div class="viz-row" style="flex: 1; min-height: 0; display: flex; flex-direction: column;"><canvas id="lossCanvas" width="920" height="240"></canvas></div>
         </div>
-        <div class="section-card bottom-right">
+        <div class="card bottom-right">
           <div class="collapsible-header" data-target="dataInfo">
             <h2>Dataset</h2>
             <span class="collapse-icon">&#9654;</span>
@@ -194,14 +206,17 @@
           </div>
           <div class="divider"></div>
           <h2>Run Status & Output</h2>
-          <div id="trainJsonDetails">Bekleniyor...</div>
+          <div id="trainJsonDetails" class="scrollable-status">Bekleniyor...</div>
           <div class="divider"></div>
           <h2>Model Diagnosis</h2>
-          <div id="diagnosisContent">
+          <div id="diagnosisContent" class="scrollable-status">
             <div class="muted">Training verisi bekleniyor...</div>
           </div>
-          <div class="divider"></div>
-          <pre id="exportInfo" style="max-height:80px">Hazır</pre>
+          <div class="export-section" id="exportSection" style="display: none;">
+            <div class="divider"></div>
+            <h2>Export Output</h2>
+            <pre id="exportInfo">Hazır</pre>
+          </div>
         </div>
       </div>
     </section>
