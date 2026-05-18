@@ -254,7 +254,7 @@ function renderModelSelect() {
   if (!select) return;
   const previousValue = select.value || state.model.selected;
   if (!state.model.options.length) {
-    select.innerHTML = `<option value="">No .pt model found</option>`;
+    select.innerHTML = `<option value="">.pt model bulunamadı</option>`;
     return;
   }
 
@@ -274,7 +274,7 @@ async function loadModels() {
     setModelState(await api("/api/models"));
   } catch {
     const select = $("activeModel");
-    if (select) select.innerHTML = `<option value="">Model list failed</option>`;
+    if (select) select.innerHTML = `<option value="">Model listesi alınamadı</option>`;
   }
 }
 
@@ -295,7 +295,7 @@ async function selectActiveModel() {
   updateTable();
   updateRig();
   const active = state.model.options.find((entry) => entry.path === state.model.selected);
-  $("modelMessage").textContent = `Selected model: ${active?.name || "model"}`;
+  $("modelMessage").textContent = `Seçili model: ${active?.name || "model"}`;
 }
 
 function renderDeviceBadge() {
@@ -304,7 +304,7 @@ function renderDeviceBadge() {
   const effective = state.device.effective.toUpperCase();
   badge.textContent = `DEVICE: ${selected} -> ${effective}`;
   badge.classList.toggle("active", state.device.effective === "cuda");
-  badge.title = "Select device";
+  badge.title = "Device seç";
   document.querySelectorAll("#deviceMenu [data-device]").forEach((button) => {
     const mode = button.dataset.device;
     const disabled = mode === "cuda" && !state.device.cudaAvailable;
@@ -371,18 +371,18 @@ function renderTrainingLogs(compactData) {
   if (!container) return;
 
   if (!compactData) {
-    container.innerHTML = `<div class="muted padding-12">Waiting for training session...</div>`;
+    container.innerHTML = `<div class="muted padding-12">Training session bekleniyor...</div>`;
     return;
   }
 
   let statusClass = `status-${compactData.status}`;
-  let statusText = compactData.status.toUpperCase();
+  let statusText = trainingStatusLabel(compactData.status);
 
   let errorHtml = "";
   if (compactData.error) {
     errorHtml = `
       <div class="error-panel">
-        <div class="error-header font-bold text-red">Training Error (Traceback)</div>
+        <div class="error-header font-bold text-red">Training Hatası (Traceback)</div>
         <pre class="error-body">${compactData.error}</pre>
       </div>
     `;
@@ -390,7 +390,7 @@ function renderTrainingLogs(compactData) {
 
   const cpName = compactData.checkpoint ? compactData.checkpoint.split(/[\\/]/).pop() : "—";
   const trainingCpName = compactData.training_checkpoint ? compactData.training_checkpoint.split(/[\\/]/).pop() : "—";
-  const resumeCpName = compactData.resume_checkpoint ? compactData.resume_checkpoint.split(/[\\/]/).pop() : "New run";
+  const resumeCpName = compactData.resume_checkpoint ? compactData.resume_checkpoint.split(/[\\/]/).pop() : "Yeni run";
   const onnxName = compactData.onnx ? compactData.onnx.split(/[\\/]/).pop() : "—";
 
   container.innerHTML = `
@@ -404,12 +404,12 @@ function renderTrainingLogs(compactData) {
         <span class="detail-val font-mono">${compactData.epoch || "0/0"}</span>
       </div>
       <div class="detail-row">
-        <span class="detail-label">Time Left</span>
+        <span class="detail-label">Kalan Süre</span>
         <span class="detail-val font-mono">${compactData.eta || "—"}</span>
       </div>
       <div class="detail-row">
         <span class="detail-label">Auto Stop</span>
-        <span class="detail-val font-mono">${compactData.early_stopped ? stopReasonLabel(compactData.stop_reason) : "READY"}</span>
+        <span class="detail-val font-mono">${compactData.early_stopped ? stopReasonLabel(compactData.stop_reason) : "HAZIR"}</span>
       </div>
       <div class="detail-row">
         <span class="detail-label">Run ID</span>
@@ -446,6 +446,68 @@ function stopReasonLabel(reason) {
     aborted: "Aborted",
   };
   return labels[reason] || String(reason || "Triggered").replace(/_/g, " ");
+}
+
+function trainingStatusLabel(status) {
+  const labels = {
+    idle: "BEKLEMEDE",
+    running: "ÇALIŞIYOR",
+    paused: "DURAKLATILDI",
+    stopping: "DURUYOR",
+    stopped: "DURDU",
+    finished: "BİTTİ",
+    failed: "HATA",
+  };
+  return labels[status] || String(status || "—").toUpperCase();
+}
+
+function diagnosisLabel(label) {
+  const labels = {
+    stable: "stabil",
+    near_target_miss: "target'a yakın kaçırma",
+    target_not_reached: "target'a ulaşmadı",
+    validation_above_target: "validation target üstünde",
+    generalization_gap: "generalization gap",
+    severe_generalization_gap: "ağır generalization gap",
+    overfit: "overfit",
+    approaching_overfit: "overfit'e yaklaşıyor",
+    mild_overfit: "hafif overfit",
+    underfit: "underfit",
+    high_loss: "yüksek loss",
+    unstable: "stabil değil",
+    moderate_instability: "orta instability",
+    loss_spikes: "loss sıçramaları",
+    divergence: "divergence",
+    approaching_divergence: "divergence'a yaklaşıyor",
+    plateau: "plateau",
+    converging_well: "iyi converge ediyor",
+    val_target_reached: "val target'a ulaştı",
+    capacity_issue: "capacity sorunu",
+    incomplete_run: "eksik run",
+    aborted_run: "iptal edilmiş run",
+  };
+  return labels[label] || String(label || "").replace(/_/g, " ");
+}
+
+function localizeDiagnosisText(text) {
+  return String(text || "")
+    .replace("WARNING:", "UYARI:")
+    .replace("CRITICAL:", "KRİTİK:")
+    .replace("Training is converging well.", "Training iyi converge ediyor.")
+    .replace("Training is progressing normally.", "Training normal ilerliyor.")
+    .replace("Generalization Gap", "Generalization Gap")
+    .replace("Validation missed target slightly", "Validation target'ı az farkla kaçırdı")
+    .replace("Validation loss is much higher than training loss", "Validation loss, training loss'tan çok daha yüksek")
+    .replace("The model may not generalize well.", "Model iyi genelleme yapmayabilir.")
+    .replace("Train loss:", "Train loss:")
+    .replace("Val loss:", "Val loss:")
+    .replace("Gap ratio:", "Gap ratio:")
+    .replace("gap:", "gap:")
+    .replace("Training ended, but validation did not reach target", "Training bitti, fakat validation target'a ulaşmadı")
+    .replace("Training was aborted.", "Training iptal edildi.")
+    .replace("Treat this as an incomplete run, not a final model result.", "Bunu final model sonucu değil, eksik run olarak değerlendir.")
+    .replace("Training ended before the planned epoch count", "Training planlanan epoch sayısından önce bitti")
+    .replace("Do not read this as a completed run.", "Bunu tamamlanmış run olarak okuma.");
 }
 
 function setupTabs() {
@@ -620,7 +682,7 @@ function setupButtons() {
   });
   on("playBtn", "click", () => {
     state.playing = !state.playing;
-    $("playBtn").textContent = state.playing ? "Pause" : "Play";
+    $("playBtn").textContent = state.playing ? "Duraklat" : "Başlat";
     if (state.playing) {
       schedulePlayStep();
       scheduleRenderStep();
@@ -802,7 +864,7 @@ async function inferStep() {
     $("frameInfo").innerHTML = `
       <div class="telemetry-grid" style="border-color: rgba(239, 68, 68, 0.3); grid-template-columns: 1fr;">
         <div class="telemetry-cell" style="border: none; padding-bottom: 0;">
-          <span class="label" style="color: var(--accent-red) !important">ERROR</span>
+          <span class="label" style="color: var(--accent-red) !important">HATA</span>
           <span class="value font-mono" style="color: var(--accent-red) !important; text-align: left; min-width: auto;">${error.message}</span>
         </div>
       </div>
@@ -839,7 +901,7 @@ async function runBenchmark() {
       </div>
     `;
   } catch (error) {
-    $("frameInfo").innerHTML = `<div class="muted">Benchmark failed: ${escapeHtml(error.message)}</div>`;
+    $("frameInfo").innerHTML = `<div class="muted">Benchmark başarısız: ${escapeHtml(error.message)}</div>`;
   } finally {
     if (button) {
       button.disabled = false;
@@ -909,15 +971,15 @@ function renderDatasetDetails(data) {
   if (!container) return;
   
   if (!data || !data.data_exists) {
-    container.innerHTML = `<div class="muted padding-12">No dataset files found. Please generate synthetic data first.</div>`;
+    container.innerHTML = `<div class="muted padding-12">Dataset dosyası bulunamadı. Önce synthetic data üret.</div>`;
     return;
   }
 
   const pathParts = data.data_path.split(/[\\/]/);
   const fileName = pathParts[pathParts.length - 1];
   
-  const xShapeText = data.x_shape ? `${data.x_shape[0].toLocaleString()} samples × ${data.x_shape[1]} inputs` : "—";
-  const yShapeText = data.y_shape ? `${data.y_shape[0].toLocaleString()} samples × ${data.y_shape[1]} targets` : "—";
+  const xShapeText = data.x_shape ? `${data.x_shape[0].toLocaleString()} sample × ${data.x_shape[1]} input` : "—";
+  const yShapeText = data.y_shape ? `${data.y_shape[0].toLocaleString()} sample × ${data.y_shape[1]} target` : "—";
   const xType = data.x_dtype ? data.x_dtype : "—";
   const yType = data.y_dtype ? data.y_dtype : "—";
 
@@ -943,7 +1005,7 @@ function renderDatasetDetails(data) {
   container.innerHTML = `
     <div class="dataset-meta-panel">
       <div class="detail-row">
-        <span class="detail-label">File Name</span>
+        <span class="detail-label">Dosya Adı</span>
         <span class="detail-val font-mono text-cyan" title="${data.data_path}">${fileName}</span>
       </div>
       <div class="detail-row">
@@ -966,7 +1028,7 @@ async function loadCheckpoints() {
   try {
     const data = await api("/api/train/checkpoints");
     state.checkpoints = data.entries || [];
-    const options = [`<option value="">New run</option>`].concat(
+    const options = [`<option value="">Yeni run</option>`].concat(
       state.checkpoints.map((entry) => {
         const epoch = Number(entry.epoch || 0);
         const val = Number(entry.val_loss);
@@ -984,7 +1046,7 @@ async function loadCheckpoints() {
       select.value = previousValue;
     }
   } catch {
-    select.innerHTML = `<option value="">Checkpoint list failed</option>`;
+    select.innerHTML = `<option value="">Checkpoint listesi alınamadı</option>`;
   }
 }
 
@@ -1012,7 +1074,7 @@ async function startTraining() {
 }
 
 async function trainingAction() {
-  const status = $("trainStatus").textContent.toLowerCase();
+  const status = $("trainStatus").dataset.status || $("trainStatus").textContent.toLowerCase();
   if (status === "running") {
     await api("/api/train/stop", { method: "POST" });
   } else if (status === "paused") {
@@ -1029,19 +1091,20 @@ function updateTrainingActionButton(data) {
   button.classList.toggle("danger", status === "running");
   button.classList.toggle("ghost", status === "paused" || status === "stopping");
   if (status === "running") {
-    button.textContent = "STOP";
+    button.textContent = "DURDUR";
   } else if (status === "paused") {
-    button.textContent = "CONTINUE";
+    button.textContent = "DEVAM";
   } else if (status === "stopping") {
-    button.textContent = "STOPPING";
+    button.textContent = "DURUYOR";
   } else {
-    button.textContent = "START";
+    button.textContent = "BAŞLAT";
   }
 }
 
 function renderTraining(data) {
   const statusEl = $("trainStatus");
-  statusEl.textContent = data.status;
+  statusEl.dataset.status = data.status;
+  statusEl.textContent = trainingStatusLabel(data.status);
   statusEl.className = `status-${data.status}`;
   const epochs = data.events.filter((event) => event.event === "epoch");
   const started = data.events.find((event) => event.event === "started");
@@ -1069,7 +1132,7 @@ function renderDiagnosis(diag) {
   if (!container) return;
 
   if (!diag || !diag.diagnoses || diag.diagnoses.length === 0) {
-    container.innerHTML = `<div class="muted">Waiting for training data...</div>`;
+    container.innerHTML = `<div class="muted">Training verisi bekleniyor...</div>`;
     return;
   }
 
@@ -1078,7 +1141,7 @@ function renderDiagnosis(diag) {
     ["healthy", "warning", "critical", "no_data", "insufficient_data"],
     "no_data",
   );
-  const badgeLabel = { healthy: "HEALTHY", warning: "WARNING", critical: "CRITICAL", no_data: "NO DATA", insufficient_data: "INSUFFICIENT DATA" };
+  const badgeLabel = { healthy: "SAĞLIKLI", warning: "UYARI", critical: "KRİTİK", no_data: "VERİ YOK", insufficient_data: "YETERSİZ VERİ" };
   const badgeClass = ["healthy", "warning", "critical"].includes(status) ? status : "no-data";
 
   const itemsHtml = diag.diagnoses.map((d) => {
@@ -1088,9 +1151,9 @@ function renderDiagnosis(diag) {
     <div class="diagnosis-item severity-${severity}">
       ${diagSeverityIcon(d.severity)}
       <div class="diag-body">
-        <div class="diag-label">${escapeHtml(String(d.label || "").replace(/_/g, " "))}</div>
-        <div class="diag-message">${escapeHtml(d.message || "")}</div>
-        <div class="diag-conf">confidence: ${(confidence * 100).toFixed(0)}%</div>
+        <div class="diag-label">${escapeHtml(diagnosisLabel(d.label))}</div>
+        <div class="diag-message">${escapeHtml(localizeDiagnosisText(d.message))}</div>
+        <div class="diag-conf">güven: ${(confidence * 100).toFixed(0)}%</div>
       </div>
     </div>
   `;
@@ -1123,7 +1186,7 @@ function renderDiagnosis(diag) {
     <div class="diagnosis-status-bar">
       <span class="diagnosis-badge ${badgeClass}"><span class="diagnosis-dot"></span>${badgeLabel[status] || status.toUpperCase()}</span>
     </div>
-    <div class="diagnosis-summary">${escapeHtml(diag.summary || "")}</div>
+    <div class="diagnosis-summary">${escapeHtml(localizeDiagnosisText(diag.summary))}</div>
     <div class="diagnosis-items">${itemsHtml}</div>
     ${metricsHtml}
   `;
@@ -1162,7 +1225,7 @@ function pathName(value) {
 
 function statusFromMetrics(data) {
   if (data.stopped && data.stop_reason === "aborted") {
-    return { text: "Aborted", className: "stopped", note: "Run kullanıcı tarafından durduruldu." };
+    return { text: "İptal edildi", className: "stopped", note: "Run kullanıcı tarafından durduruldu." };
   }
   if (data.early_stopped) {
     return {
@@ -1172,9 +1235,9 @@ function statusFromMetrics(data) {
     };
   }
   if (data.stopped) {
-    return { text: "Stopped", className: "stopped", note: "Run tamamlanmadan durdu." };
+    return { text: "Durdu", className: "stopped", note: "Run tamamlanmadan durdu." };
   }
-  return { text: "Finished", className: "finished", note: "Planlanan eğitim tamamlandı." };
+  return { text: "Bitti", className: "finished", note: "Planlanan eğitim tamamlandı." };
 }
 
 function metricCard(label, value, info, extraClass = "") {
@@ -1239,7 +1302,7 @@ function buildAnalyticsReport(data, diagnosis) {
       label: "Best Val Loss",
       value: formatExp(bestVal, 5),
       text: Number.isFinite(bestToTarget)
-        ? `Target'a gore ${bestToTarget.toFixed(2)}x. 1.00x altina inerse hedef gecilmis olur.`
+        ? `Target'a göre ${bestToTarget.toFixed(2)}x. 1.00x altına inerse hedef geçilmiş olur.`
         : "Validation için en iyi kayıtlı loss.",
     },
     {
@@ -1251,8 +1314,8 @@ function buildAnalyticsReport(data, diagnosis) {
       label: "Gap Ratio",
       value: `${formatFixed(gapRatio, 2)}x`,
       text: Number.isFinite(gapRatio)
-        ? `${gapRatio.toFixed(2)}x fark var. Bu deger buyudukce overfit riski artar.`
-        : "Val Loss / Train Loss orani.",
+        ? `${gapRatio.toFixed(2)}x fark var. Bu değer büyüdükçe overfit riski artar.`
+        : "Val Loss / Train Loss oranı.",
     },
     {
       label: "Stop Reason",
@@ -1272,7 +1335,7 @@ function buildAnalyticsReport(data, diagnosis) {
         <h2>Otomatik Model Raporu</h2>
         <span class="diagnosis-badge ${verdictClass}"><span class="diagnosis-dot"></span>${verdictMap[status] || status}</span>
       </div>
-      <div class="report-summary">${escapeHtml(diagnosis?.summary || "Analiz için yeterli diagnosis verisi yok.")}</div>
+      <div class="report-summary">${escapeHtml(localizeDiagnosisText(diagnosis?.summary || "Analiz için yeterli diagnosis verisi yok."))}</div>
       <div class="report-lines">
         ${rows.map((row) => `
           <div class="report-line">
@@ -1308,7 +1371,7 @@ function renderLossComponentGrid(data) {
     return metricCard(
       labels[name],
       `${trainValue} / ${valValue}`,
-      `${labels[name]} component loss. Ilk deger train, ikinci deger validation sonucudur.`,
+      `${labels[name]} component loss. İlk değer train, ikinci değer validation sonucudur.`,
     );
   }).join("");
 
@@ -1351,7 +1414,7 @@ function renderMetricsDetails(data, diagnosis) {
       ${metricCard("Best Val Loss", bestValLoss, "Validation setinde görülen en iyi loss. Düşük olması iyi.", "highlight")}
       ${metricCard("Final Train / Val Loss", `${finalTrainLoss} / ${finalValLoss}`, "Son epoch train ve validation loss değeri. Aradaki fark genelleme kalitesini gösterir.")}
       ${metricCard("Gap Ratio", gapRatio, "Val Loss / Train Loss. Büyük değer overfit riskini gösterir.")}
-      ${metricCard("Target Progress", targetProgress, "Best Val Loss / Target Val Loss. 1.00x altina inerse hedef gecilmis olur.")}
+      ${metricCard("Target Progress", targetProgress, "Best Val Loss / Target Val Loss. 1.00x altına inerse hedef geçilmiş olur.")}
       ${metricCard("Device / Dataset", `${data.device ? data.device.toUpperCase() : "N/A"} (${trainSize} / ${valSize})`, "Training device ve train/validation örnek sayısı.")}
       ${metricCard("Checkpoint", escapeHtml(lastCheckpoint), "Son training checkpoint. Resume için kullanılabilir.")}
     </div>
@@ -1365,8 +1428,8 @@ function renderMetricsDetails(data, diagnosis) {
           ${detailRow("Run ID", runId, "Bu training run için okunabilir kimlik.")}
           ${detailRow("Run Signature", escapeHtml(String(data.run_signature || "—").slice(0, 18)), "Config/dataset imzası. Checkpoint uyumluluğu için kullanılır.", data.run_signature || "")}
           ${detailRow("Stop Reason", escapeHtml(stopReasonLabel(data.stop_reason)), "Early stop veya manual stop nedeni.")}
-          ${detailRow("Resume Checkpoint", escapeHtml(pathName(data.resume_checkpoint)), "Bu run hangi checkpoint uzerinden devam etti.", data.resume_checkpoint || "")}
-          ${detailRow("Metrics Path", escapeHtml(pathName(data.path)), "Analytics verisinin okundugu JSON dosyasi.", data.path || "")}
+          ${detailRow("Resume Checkpoint", escapeHtml(pathName(data.resume_checkpoint)), "Bu run hangi checkpoint üzerinden devam etti.", data.resume_checkpoint || "")}
+          ${detailRow("Metrics Path", escapeHtml(pathName(data.path)), "Analytics verisinin okunduğu JSON dosyası.", data.path || "")}
         </div>
         <div class="dataset-meta-panel">
           ${detailRow("Batch Size", escapeHtml(cfg.batch_size ?? "—"), "Her optimizer step için kullanılan batch sayısı.")}
@@ -1408,7 +1471,7 @@ function renderMetricsDetails(data, diagnosis) {
         rowStatusText = stopReasonLabel(row.stop_reason);
       } else if (row.stopped) {
         rowStatusClass = "stopped";
-        rowStatusText = "Stopped";
+        rowStatusText = "Durdu";
       }
       
       return `
@@ -1430,7 +1493,7 @@ function renderMetricsDetails(data, diagnosis) {
     <div class="history-section">
       <div class="history-header">
         <h2>Epoch History Log</h2>
-        <span class="muted font-mono">${history.length} epochs recorded</span>
+        <span class="muted font-mono">${history.length} epoch kaydedildi</span>
       </div>
       <div class="table-wrap metrics-table-wrap">
         <table>
@@ -1838,7 +1901,7 @@ async function loadMeshPreview(rig) {
     renderRig();
   } catch (error) {
     const info = $("frameInfo");
-    if (info) info.innerHTML = `<div class="muted">Mesh load failed: ${escapeHtml(error.message)}</div>`;
+    if (info) info.innerHTML = `<div class="muted">Mesh yüklenemedi: ${escapeHtml(error.message)}</div>`;
   } finally {
     rig.meshLoading = false;
   }

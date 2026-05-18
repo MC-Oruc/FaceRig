@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="tr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,13 +7,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20260518-analytics-report">
+  <link rel="stylesheet" href="/static/styles.css?v=20260518-tr-ui">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <h1>FACERIG LAB</h1>
-      <p>Neural Face Animation & Pipeline Suite</p>
+      <p>Neural Face Animation & Pipeline Aracı</p>
     </div>
     <div class="device-picker">
       <button id="deviceBadge" class="badge" type="button" aria-haspopup="menu" aria-expanded="false">
@@ -38,13 +38,13 @@
     <section id="inference" class="panel active">
       <div class="grid inference-grid">
         <aside class="controls card">
-          <h2>Emotion Parameters</h2>
+          <h2>Emotion Parametreleri</h2>
           <div id="emotionControls"></div>
           <div class="divider"></div>
           <h2>Style & Timing</h2>
           <div class="input-group">
-            <label>Running Model
-              <select id="activeModel"><option value="">Loading...</option></select>
+            <label>Çalışan Model
+              <select id="activeModel"><option value="">Yükleniyor...</option></select>
             </label>
           </div>
           <div class="style-slider-wrap">
@@ -70,18 +70,18 @@
             </label>
           </div>
           <div class="input-group">
-            <label>Hidden Tab
+            <label>Gizli Tab
               <select id="hiddenTabMode">
-                <option value="pause" selected>Pause inference</option>
-                <option value="slow">Slow inference</option>
-                <option value="run">Keep running</option>
+                <option value="pause" selected>Inference duraklat</option>
+                <option value="slow">Inference yavaşlat</option>
+                <option value="run">Çalışmaya devam et</option>
               </select>
             </label>
           </div>
           <div class="button-row">
-            <button id="stepBtn">STEP</button>
-            <button id="playBtn">PLAY</button>
-            <button id="resetBtn">RESET</button>
+            <button id="stepBtn">ADIM</button>
+            <button id="playBtn">BAŞLAT</button>
+            <button id="resetBtn">SIFIRLA</button>
           </div>
           <div class="button-row">
             <button id="benchmarkBtn" class="ghost">BENCHMARK</button>
@@ -94,7 +94,7 @@
           <div id="blendshapeBars" class="bars-container"></div>
           <div class="table-wrap">
             <table id="blendshapeTable">
-              <thead><tr><th>Blendshape</th><th>Value</th></tr></thead>
+              <thead><tr><th>Blendshape</th><th>Değer</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -103,20 +103,20 @@
         <section class="preview-panel card">
           <div class="panel-heading-row">
             <h2>3D Viewport</h2>
-            <div class="preview-mode-toggle" aria-label="3D preview mode">
+            <div class="preview-mode-toggle" aria-label="3D preview modu">
               <button id="meshPreviewBtn" class="active" type="button">Mesh</button>
               <button id="rigPreviewBtn" type="button">Rig</button>
             </div>
           </div>
           <div id="rigContainer">
             <div id="rigHint" class="rig-hint">
-              <span>Drag: Orbit</span>
-              <span>Shift+Drag: Pan</span>
+              <span>Sürükle: Orbit</span>
+              <span>Shift+Sürükle: Pan</span>
               <span>Scroll: Zoom</span>
             </div>
           </div>
           <div class="panel-footer">
-            <p id="frameInfo" class="muted">Ready</p>
+            <p id="frameInfo" class="muted">Hazır</p>
           </div>
         </section>
       </div>
@@ -127,25 +127,25 @@
       <div class="card pipeline-card">
         <div class="train-layout">
           <div class="train-left">
-            <div class="form-subhead">Run Setup</div>
+            <div class="form-subhead">Run Kurulumu</div>
             <div class="train-form">
               <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="1000" value="400"></div>
               <div class="input-group"><label>Batch Size</label><input id="trainBatch" type="number" min="1" max="8192" value="256"></div>
               <div class="input-group"><label>Learning Rate</label><input id="trainLr" type="number" min="0.000001" max="1" value="0.0005" step="0.0001"></div>
               <div class="input-group"><label>Checkpoint Every</label><input id="checkpointInterval" type="number" min="0" max="1000" value="20"></div>
-              <div class="input-group"><label>Resume From</label><select id="resumeCheckpoint"><option value="">New run</option></select></div>
+              <div class="input-group"><label>Resume From</label><select id="resumeCheckpoint"><option value="">Yeni run</option></select></div>
             </div>
             <div class="button-row">
-              <button id="startTrainBtn">START</button>
-              <button id="abortTrainBtn" class="danger">ABORT</button>
-              <button id="clearTrainBtn" class="ghost">CLEAR</button>
-              <button id="refreshCheckpointsBtn" class="ghost">REFRESH</button>
+              <button id="startTrainBtn">BAŞLAT</button>
+              <button id="abortTrainBtn" class="danger">İPTAL</button>
+              <button id="clearTrainBtn" class="ghost">TEMİZLE</button>
+              <button id="refreshCheckpointsBtn" class="ghost">YENİLE</button>
               <button id="exportBtn" class="ghost">EXPORT ONNX</button>
             </div>
           </div>
           <div class="train-right">
             <div class="metrics-row">
-              <div class="metric-card"><span>Status</span><strong id="trainStatus">IDLE</strong></div>
+              <div class="metric-card"><span>Status</span><strong id="trainStatus" data-status="idle">BEKLEMEDE</strong></div>
               <div class="metric-card"><span>Epoch</span><strong id="trainEpochMetric">0 / 0</strong></div>
               <div class="metric-card"><span>Train Loss</span><strong id="trainLossMetric">—</strong></div>
               <div class="metric-card"><span>Val Loss</span><strong id="valLossMetric">—</strong></div>
@@ -154,7 +154,7 @@
             <progress id="trainProgress" max="1" value="0"></progress>
           </div>
           <div class="auto-stop-form">
-            <div class="form-subhead">Auto Stop Rules</div>
+            <div class="form-subhead">Auto Stop Kuralları</div>
             <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.002" step="0.0001"></label></div>
             <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.0006" step="0.0001"></label></div>
             <div class="input-group"><label>Min Epochs<input id="earlyMinEpochs" type="number" min="1" max="1000" value="40"></label></div>
@@ -188,18 +188,18 @@
             <span class="collapse-icon">&#9654;</span>
           </div>
           <div class="collapsible-body" id="dataInfoBody">
-            <div id="datasetDetails" style="padding: 10px 0;">Loading...</div>
+            <div id="datasetDetails" style="padding: 10px 0;">Yükleniyor...</div>
           </div>
           <div class="divider"></div>
           <h2>Run Status & Output</h2>
-          <div id="trainJsonDetails">Waiting...</div>
+          <div id="trainJsonDetails">Bekleniyor...</div>
           <div class="divider"></div>
           <h2>Model Diagnosis</h2>
           <div id="diagnosisContent">
-            <div class="muted">Waiting for training data...</div>
+            <div class="muted">Training verisi bekleniyor...</div>
           </div>
           <div class="divider"></div>
-          <pre id="exportInfo" style="max-height:80px">Ready</pre>
+          <pre id="exportInfo" style="max-height:80px">Hazır</pre>
         </div>
       </div>
     </section>
@@ -234,6 +234,6 @@
     }
   </script>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="/static/app.js?v=20260518-analytics-report"></script>
+  <script src="/static/app.js?v=20260518-tr-ui"></script>
 </body>
 </html>
