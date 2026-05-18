@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20260518-tr-ui">
+  <link rel="stylesheet" href="/static/styles.css?v=20260518-header-tabs">
 </head>
 <body>
   <header class="topbar">
@@ -15,6 +15,11 @@
       <h1>FACERIG LAB</h1>
       <p>Neural Face Animation & Pipeline Aracı</p>
     </div>
+    <nav class="tabs" aria-label="Ana görünüm">
+      <button class="tab active" data-tab="inference">INFERENCE</button>
+      <button class="tab" data-tab="training">PIPELINE</button>
+      <button class="tab" data-tab="metrics">ANALYTICS</button>
+    </nav>
     <div class="device-picker">
       <button id="deviceBadge" class="badge" type="button" aria-haspopup="menu" aria-expanded="false">
         DEVICE: ...
@@ -26,12 +31,6 @@
       </div>
     </div>
   </header>
-
-  <nav class="tabs">
-    <button class="tab active" data-tab="inference">INFERENCE</button>
-    <button class="tab" data-tab="training">PIPELINE</button>
-    <button class="tab" data-tab="metrics">ANALYTICS</button>
-  </nav>
 
   <main>
     <!-- Inference Section -->
