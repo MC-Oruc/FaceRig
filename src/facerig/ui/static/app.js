@@ -21,6 +21,7 @@ const state = {
   meshUrl: "/mesh/ARKitMesh.glb",
   gltfLoaderClass: null,
   gltfLoaderPromise: null,
+  model: { selected: "", options: [] },
   lossChart: null,
   metricsChart: null,
   chartScale: "logarithmic",
@@ -240,6 +241,63 @@ function setDeviceState(device) {
   renderDeviceBadge();
 }
 
+function setModelState(model) {
+  state.model = {
+    selected: model?.selected || "",
+    options: model?.options || [],
+  };
+  renderModelSelect();
+}
+
+function renderModelSelect() {
+  const select = $("activeModel");
+  if (!select) return;
+  const previousValue = select.value || state.model.selected;
+  if (!state.model.options.length) {
+    select.innerHTML = `<option value="">No .pt model found</option>`;
+    return;
+  }
+
+  select.innerHTML = state.model.options.map((entry) => {
+    const group = entry.group === "checkpoint" ? "CP" : "MODEL";
+    const size = Number.isFinite(Number(entry.size_mb)) ? `${Number(entry.size_mb).toFixed(2)} MB` : "";
+    const label = `${group} | ${entry.label} ${size ? `| ${size}` : ""}`;
+    return `<option value="${escapeHtml(entry.path)}">${escapeHtml(label)}</option>`;
+  }).join("");
+  select.value = state.model.options.some((entry) => entry.path === previousValue)
+    ? previousValue
+    : state.model.selected;
+}
+
+async function loadModels() {
+  try {
+    setModelState(await api("/api/models"));
+  } catch {
+    const select = $("activeModel");
+    if (select) select.innerHTML = `<option value="">Model list failed</option>`;
+  }
+}
+
+async function selectActiveModel() {
+  const select = $("activeModel");
+  if (!select || !select.value || select.value === state.model.selected) return;
+  setModelState(await api("/api/models/select", {
+    method: "POST",
+    body: JSON.stringify({ path: select.value }),
+  }));
+  state.previous = Array(24).fill(0);
+  state.frame = 0;
+  state.timeSinceUpdate = 0;
+  state.resetNextInference = true;
+  state.streamId = `ui-preview-${Date.now()}`;
+  state.telemetrySmooth = null;
+  updateBars();
+  updateTable();
+  updateRig();
+  const active = state.model.options.find((entry) => entry.path === state.model.selected);
+  $("modelMessage").textContent = `Selected model: ${active?.name || "model"}`;
+}
+
 function renderDeviceBadge() {
   const badge = $("deviceBadge");
   const selected = state.device.selected.toUpperCase();
@@ -429,6 +487,7 @@ async function init() {
   state.blendshapeNames = status.blendshape_names;
   state.emotion = state.emotionNames.map((name) => (name === "neutral" ? 1 : 0));
   setDeviceState(status.device);
+  setModelState(status.model);
   buildEmotionControls();
   setupButtons();
   connectTrainSocket();
@@ -437,6 +496,7 @@ async function init() {
   if ($("styleA")) updateSliderFill($("styleA"));
   setupCollapsibles();
   loadCheckpoints();
+  loadModels();
   updateBars();
   updateTable();
   setTimeout(async () => {
@@ -572,6 +632,7 @@ function setupButtons() {
     }
   });
   on("benchmarkBtn", "click", runBenchmark);
+  on("activeModel", "change", selectActiveModel);
   on("startTrainBtn", "click", trainingAction);
   on("abortTrainBtn", "click", async () => {
     await api("/api/train/abort", { method: "POST" });
@@ -579,7 +640,10 @@ function setupButtons() {
   on("clearTrainBtn", "click", async () => {
     await api("/api/train/clear", { method: "POST" });
   });
-  on("refreshCheckpointsBtn", "click", loadCheckpoints);
+  on("refreshCheckpointsBtn", "click", async () => {
+    await loadCheckpoints();
+    await loadModels();
+  });
   on("exportBtn", "click", exportOnnx);
   document.addEventListener("visibilitychange", () => {
     if (!state.playing) return;

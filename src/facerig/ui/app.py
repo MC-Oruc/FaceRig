@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
+from functools import lru_cache
 import json
 from pathlib import Path
 import sys
@@ -74,6 +75,10 @@ class TrainingRequest(BaseModel):
 
 class DeviceRequest(BaseModel):
     device: str
+
+
+class ModelSelectionRequest(BaseModel):
+    path: str
 
 
 class BenchmarkRequest(BaseModel):
@@ -185,6 +190,7 @@ app.mount("/mesh", StaticFiles(directory=MESH_DIR), name="mesh")
 app.state.model_worker = ModelWorker()
 app.state.telemetry_sampler = TelemetrySampler()
 app.state.device_mode = "auto"
+app.state.model_path = None
 
 
 def model_worker() -> ModelWorker:
@@ -197,6 +203,12 @@ def telemetry_sampler() -> TelemetrySampler:
 
 def selected_device() -> str:
     return app.state.device_mode
+
+
+def selected_model_path() -> Path:
+    if app.state.model_path:
+        return _project_path(str(app.state.model_path))
+    return _paths_from_config(_load_config())["checkpoint"]
 
 
 @app.on_event("startup")
@@ -226,6 +238,7 @@ def status() -> dict:
         "paths": {key: str(value) for key, value in paths.items()},
         "files": {key: value.exists() for key, value in paths.items()},
         "device": device,
+        "model": _model_payload(),
     }
 
 
@@ -245,14 +258,37 @@ def set_device(request: DeviceRequest) -> dict:
     return _device_payload()
 
 
+@app.get("/api/models")
+def get_models() -> dict:
+    return _model_payload()
+
+
+@app.post("/api/models/select")
+def select_model(request: ModelSelectionRequest) -> dict:
+    path = _project_path(request.path)
+    models_root = ROOT / "models"
+    try:
+        path.resolve().relative_to(models_root.resolve())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Model must be inside project models directory") from exc
+    if path.suffix.lower() != ".pt":
+        raise HTTPException(status_code=400, detail="Model must be a .pt checkpoint")
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Model file not found: {path}")
+    if not _is_supported_model(path):
+        raise HTTPException(status_code=400, detail="Model must be a compatible GRU FaceRig checkpoint")
+    app.state.model_path = str(path)
+    return _model_payload()
+
+
 @app.post("/api/benchmark")
 def benchmark(request: BenchmarkRequest) -> dict:
-    paths = _paths_from_config(_load_config())
-    if not paths["checkpoint"].exists():
-        raise HTTPException(status_code=404, detail=f"Model file not found: {paths['checkpoint']}")
+    checkpoint = selected_model_path()
+    if not checkpoint.exists():
+        raise HTTPException(status_code=404, detail=f"Model file not found: {checkpoint}")
 
     result = model_worker().benchmark(
-        str(paths["checkpoint"]),
+        str(checkpoint),
         selected_device(),
         iterations=request.iterations,
         warmup=request.warmup,
@@ -305,9 +341,9 @@ async def train_socket(websocket: WebSocket) -> None:
 def _run_inference(request: InferenceRequest) -> dict:
     start = time.perf_counter()
 
-    paths = _paths_from_config(_load_config())
-    if not paths["checkpoint"].exists():
-        raise FileNotFoundError(f"Model file not found: {paths['checkpoint']}")
+    checkpoint = selected_model_path()
+    if not checkpoint.exists():
+        raise FileNotFoundError(f"Model file not found: {checkpoint}")
 
     input_vector = build_input_vector(
         np.asarray(request.emotion_values, dtype=np.float32),
@@ -318,7 +354,7 @@ def _run_inference(request: InferenceRequest) -> dict:
     )
 
     result = model_worker().infer(
-        str(paths["checkpoint"]),
+        str(checkpoint),
         input_vector,
         selected_device(),
         request.stream_id,
@@ -717,6 +753,69 @@ def _paths_from_config(config: dict) -> dict[str, Path]:
             training_config.get("checkpoint_dir", "models/training_checkpoints")
         ),
     }
+
+
+def _model_payload() -> dict:
+    selected = selected_model_path()
+    options = _model_options()
+    if selected.exists() and not any(option["path"] == str(selected) for option in options):
+        options.insert(0, _model_option(selected, "selected"))
+    return {
+        "selected": str(selected),
+        "selected_name": selected.name,
+        "options": options,
+    }
+
+
+def _model_options() -> list[dict]:
+    models_root = ROOT / "models"
+    paths = sorted(models_root.glob("*.pt"))
+    paths.extend(sorted((models_root / "training_checkpoints").glob("**/*.pt")))
+    seen: set[Path] = set()
+    options = []
+    for path in paths:
+        resolved = path.resolve()
+        if resolved in seen or not _is_supported_model(path):
+            continue
+        seen.add(resolved)
+        group = "trained" if path.parent == models_root else "checkpoint"
+        options.append(_model_option(path, group))
+    return options
+
+
+def _model_option(path: Path, group: str) -> dict:
+    stat = path.stat()
+    try:
+        label = str(path.relative_to(ROOT))
+    except ValueError:
+        label = str(path)
+    return {
+        "path": str(path),
+        "label": label,
+        "name": path.name,
+        "group": group,
+        "size_mb": round(stat.st_size / (1024 * 1024), 3),
+        "mtime": stat.st_mtime,
+    }
+
+
+def _is_supported_model(path: Path) -> bool:
+    try:
+        return _checkpoint_model_type(str(path), path.stat().st_mtime) == "gru"
+    except OSError:
+        return False
+
+
+@lru_cache(maxsize=512)
+def _checkpoint_model_type(path: str, mtime: float) -> str:
+    del mtime
+    try:
+        import torch
+
+        checkpoint = torch.load(path, map_location="cpu")
+        return str((checkpoint.get("model_config") or {}).get("model_type", ""))
+    except Exception:
+        return ""
 
 
 def _project_path(value: str | Path) -> Path:
