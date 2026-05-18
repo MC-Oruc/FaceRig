@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20260518-header-tabs">
+  <link rel="stylesheet" href="/static/styles.css?v=20260518-control-polish">
 </head>
 <body>
   <header class="topbar">
@@ -91,12 +91,15 @@
           <h2>Blendshape Output</h2>
           <p id="modelMessage" class="muted"></p>
           <div id="blendshapeBars" class="bars-container"></div>
-          <div class="table-wrap">
-            <table id="blendshapeTable">
-              <thead><tr><th>Blendshape</th><th>Değer</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
+          <details class="output-details">
+            <summary>Tüm Blendshape değerleri</summary>
+            <div class="table-wrap">
+              <table id="blendshapeTable">
+                <thead><tr><th>Blendshape</th><th>Değer</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </details>
         </section>
 
         <section class="preview-panel card">
