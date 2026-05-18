@@ -1762,6 +1762,22 @@ function initRig() {
     applyCamera();
     renderRig();
   });
+  
+  // Custom observer to respond to flexbox/grid layout changes
+  const resizeObserver = new ResizeObserver((entries) => {
+    for (let entry of entries) {
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) {
+        renderer.setSize(width, height, false);
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        applyCamera();
+        renderRig();
+      }
+    }
+  });
+  resizeObserver.observe(container);
+
   applyCamera();
   state.rig = {
     scene,

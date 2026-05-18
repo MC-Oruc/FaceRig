@@ -50,7 +50,10 @@ html, body {
   padding: 0;
   background: var(--bg-primary);
   color: var(--text-primary);
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -217,9 +220,14 @@ h1 {
 
 /* ===== MAIN & PANELS ===== */
 main {
-  padding: 22px 28px;
+  padding: 20px 28px;
   max-width: 1500px;
+  width: 100%;
   margin: 0 auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .panel {
@@ -227,11 +235,14 @@ main {
   opacity: 0;
   transform: translateY(0);
   transition: opacity 0.18s ease;
+  flex: 1;
+  min-height: 0;
 }
 
 .panel.active {
   display: block;
   opacity: 1;
+  height: 100%;
 }
 
 @starting-style {
@@ -425,15 +436,22 @@ input[type="range"]::-moz-range-thumb {
   display: grid;
   grid-template-columns: 310px minmax(410px, 0.88fr) minmax(560px, 1.08fr);
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
+  height: 100%;
+}
+
+.inference-grid > .card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
 }
 
 .inference-grid > .controls {
   grid-row: 1 / -1;
-  max-height: calc(100vh - 140px);
+  height: 100%;
   overflow-y: auto;
-  position: sticky;
-  top: 80px;
+  position: relative;
   padding: 18px 18px 20px;
   scrollbar-gutter: stable;
 }
@@ -537,6 +555,12 @@ input[type="range"]::-moz-range-thumb {
 
 .controls .divider { margin: 14px -18px; padding: 0 18px; }
 
+.inference-grid > .viz-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 .bars-container {
   display: flex;
   flex-direction: column;
@@ -545,7 +569,8 @@ input[type="range"]::-moz-range-thumb {
   padding: 8px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  max-height: 430px;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -651,6 +676,7 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 .inference-grid > .preview-panel {
   display: flex;
   flex-direction: column;
+  height: 100%;
 }
 
 .panel-heading-row {
@@ -689,12 +715,15 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
 
 #rigContainer {
   flex: 1;
-  min-height: 520px;
+  min-height: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   background: linear-gradient(145deg, rgba(15, 23, 42, 0.9) 0%, rgba(30, 41, 59, 0.85) 100%);
   overflow: hidden;
   position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
 }
 
 #rigContainer::after {
@@ -710,8 +739,9 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
   background: transparent !important;
   border: none !important;
   border-radius: 0 !important;
-  width: 100%;
-  height: 100%;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
 }
 
 .rig-hint {
