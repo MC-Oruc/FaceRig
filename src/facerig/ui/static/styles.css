@@ -727,7 +727,9 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
   min-height: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  background: linear-gradient(145deg, rgba(15, 23, 42, 0.9) 0%, rgba(30, 41, 59, 0.85) 100%);
+  background:
+    radial-gradient(ellipse at 50% 34%, rgba(71, 85, 105, 0.24) 0%, rgba(15, 23, 42, 0.2) 46%, rgba(7, 13, 26, 0.18) 78%),
+    linear-gradient(145deg, rgba(13, 21, 36, 0.95) 0%, rgba(24, 35, 53, 0.9) 100%);
   overflow: hidden;
   position: relative;
   display: flex;
@@ -741,7 +743,7 @@ tr:hover td { background: rgba(51, 65, 85, 0.15); }
   inset: 0;
   pointer-events: none;
   border-radius: var(--radius-lg);
-  background: radial-gradient(ellipse at center, transparent 55%, rgba(7, 13, 26, 0.3) 100%);
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(7, 13, 26, 0.34) 100%);
 }
 
 #rigContainer canvas {

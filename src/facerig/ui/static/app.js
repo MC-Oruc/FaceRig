@@ -1706,16 +1706,19 @@ function initRig() {
 
   const scene = new THREE.Scene();
   const aspect = container.clientWidth / container.clientHeight || 1;
-  const camera = new THREE.PerspectiveCamera(36, aspect, 0.1, 100);
-  camera.position.set(0, 0.05, 5.25);
+  const cameraDefaults = previewCameraDefaults();
+  const camera = new THREE.PerspectiveCamera(cameraDefaults.fov, aspect, 0.1, 100);
+  camera.position.set(0, cameraDefaults.targetY, cameraDefaults.distance);
   
-  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: "low-power" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
   renderer.setSize(container.clientWidth, container.clientHeight, false);
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = state.previewMode === "mesh" ? 0.92 : 1;
+  renderer.toneMappingExposure = state.previewMode === "mesh" ? 0.9 : 1;
+  renderer.shadowMap.enabled = state.previewMode === "mesh";
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   
   // Remove only previous canvas, preserve hint overlay
   const existingCanvas = container.querySelector("canvas");
@@ -1749,15 +1752,16 @@ function initRig() {
   let lastX = 0;
   let lastY = 0;
   const panOffset = { x: 0, y: 0 };
-  const camDist = { current: 5.25 };
-  const spherical = { theta: 0, phi: -0.05 };
+  const cameraTarget = { x: 0, y: cameraDefaults.targetY, z: 0 };
+  const camDist = { current: cameraDefaults.distance };
+  const spherical = { theta: 0, phi: cameraDefaults.phi };
 
   function applyCamera() {
     const x = camDist.current * Math.sin(spherical.theta) * Math.cos(spherical.phi);
     const y = camDist.current * Math.sin(spherical.phi);
     const z = camDist.current * Math.cos(spherical.theta) * Math.cos(spherical.phi);
-    camera.position.set(x + panOffset.x, y + panOffset.y, z);
-    camera.lookAt(panOffset.x, panOffset.y, 0);
+    camera.position.set(x + cameraTarget.x + panOffset.x, y + cameraTarget.y + panOffset.y, z + cameraTarget.z);
+    camera.lookAt(cameraTarget.x + panOffset.x, cameraTarget.y + panOffset.y, cameraTarget.z);
   }
 
   renderer.domElement.addEventListener("pointerdown", (event) => {
@@ -1799,7 +1803,7 @@ function initRig() {
   renderer.domElement.addEventListener("wheel", (event) => {
     event.preventDefault();
     camDist.current += event.deltaY * 0.005;
-    camDist.current = Math.max(1.5, Math.min(15, camDist.current));
+    camDist.current = Math.max(cameraDefaults.minDistance, Math.min(cameraDefaults.maxDistance, camDist.current));
     applyCamera();
     renderRig();
   }, { passive: false });
@@ -1848,6 +1852,13 @@ function initRig() {
   updateRig();
 }
 
+function previewCameraDefaults() {
+  if (state.previewMode === "mesh") {
+    return { fov: 30, distance: 3.75, minDistance: 2.2, maxDistance: 8, targetY: 0.34, phi: -0.02 };
+  }
+  return { fov: 36, distance: 5.25, minDistance: 1.5, maxDistance: 15, targetY: 0, phi: -0.05 };
+}
+
 function addBlueprintRig(scene) {
   const headMat = new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.12 });
   const headPoints = [
@@ -1883,24 +1894,27 @@ function addBlueprintRig(scene) {
 }
 
 function addMeshStudioLighting(scene) {
-  const hemi = new THREE.HemisphereLight(0xdce8ff, 0x263241, 0.58);
+  const hemi = new THREE.HemisphereLight(0xe8f2ff, 0x111827, 0.18);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xffffff, 2.7);
-  key.position.set(-2.6, 3.4, 3.8);
+  const key = new THREE.DirectionalLight(0xffffff, 1.5);
+  key.position.set(-3.8, 2.35, 3.35);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.near = 0.5;
+  key.shadow.camera.far = 10;
+  key.shadow.camera.left = -2.2;
+  key.shadow.camera.right = 2.2;
+  key.shadow.camera.top = 2.2;
+  key.shadow.camera.bottom = -2.2;
+  key.shadow.bias = -0.00018;
+  key.shadow.normalBias = 0.015;
+  key.shadow.radius = 0.45;
   scene.add(key);
 
-  const fill = new THREE.DirectionalLight(0x9fd8ff, 0.75);
-  fill.position.set(3.4, 1.3, 2.1);
+  const fill = new THREE.DirectionalLight(0xc9e7ff, 0.24);
+  fill.position.set(3.0, 1.35, 2.6);
   scene.add(fill);
-
-  const rim = new THREE.DirectionalLight(0xffffff, 2.15);
-  rim.position.set(0.0, 2.3, -3.4);
-  scene.add(rim);
-
-  const lower = new THREE.DirectionalLight(0xffd7a0, 0.38);
-  lower.position.set(0.0, -1.8, 2.2);
-  scene.add(lower);
 }
 
 function updateRig() {
@@ -2000,12 +2014,14 @@ function prepareMeshPreviewSurface(meshRoot) {
   meshRoot.traverse((object) => {
     if (!object.isMesh) return;
     const material = new THREE.MeshStandardMaterial({
-      color: 0xd2d5d2,
-      roughness: 0.82,
+      color: 0xc6cbc7,
+      roughness: 0.76,
       metalness: 0.0,
-      envMapIntensity: 0.35,
+      envMapIntensity: 0.04,
     });
     object.material = material;
+    object.castShadow = true;
+    object.receiveShadow = true;
     object.geometry.computeVertexNormals();
   });
 }
