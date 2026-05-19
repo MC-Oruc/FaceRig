@@ -24,6 +24,7 @@ from facerig.training.train import (
     TrainingRunConfig,
     _automatic_stop_reason,
     _run_signature,
+    _teacher_forcing_ratio,
     list_training_checkpoints,
     train_model,
 )
@@ -343,6 +344,19 @@ class TrainingTests(unittest.TestCase):
         )
 
         self.assertEqual(reason, "target_train_loss")
+
+    def test_teacher_forcing_uses_epoch_decay_window(self) -> None:
+        config = TrainingRunConfig(
+            epochs=4000,
+            final_teacher_forcing_ratio=0.0,
+            teacher_decay_start_epoch=200,
+            teacher_decay_epochs=800,
+        )
+
+        self.assertAlmostEqual(_teacher_forcing_ratio(199, config), 1.0)
+        self.assertAlmostEqual(_teacher_forcing_ratio(200, config), 1.0)
+        self.assertAlmostEqual(_teacher_forcing_ratio(600, config), 0.5)
+        self.assertAlmostEqual(_teacher_forcing_ratio(1000, config), 0.0)
 
     def test_run_signature_ignores_stop_rules(self) -> None:
         base = {

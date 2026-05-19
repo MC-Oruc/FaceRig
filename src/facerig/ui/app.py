@@ -58,7 +58,11 @@ class TrainingRequest(BaseModel):
     batch_size: int = 256
     learning_rate: float = 0.0005
     checkpoint_interval: int | None = None
+    metric_eval_interval: int | None = None
     resume_checkpoint: str | None = None
+    final_teacher_forcing_ratio: float | None = None
+    teacher_decay_start_epoch: int | None = None
+    teacher_decay_epochs: int | None = None
     early_stopping_patience: int | None = None
     early_stopping_min_delta: float | None = None
     early_stopping_min_epochs: int | None = None
@@ -542,7 +546,19 @@ def train_start(request: TrainingRequest) -> dict:
         sequence_window=int(training_config.get("sequence_window", 128)),
         sequence_stride=int(training_config.get("sequence_stride", 64)),
         final_teacher_forcing_ratio=float(
-            training_config.get("final_teacher_forcing_ratio", 0.40)
+            request.final_teacher_forcing_ratio
+            if request.final_teacher_forcing_ratio is not None
+            else training_config.get("final_teacher_forcing_ratio", 0.40)
+        ),
+        teacher_decay_start_epoch=int(
+            request.teacher_decay_start_epoch
+            if request.teacher_decay_start_epoch is not None
+            else training_config.get("teacher_decay_start_epoch", 200)
+        ),
+        teacher_decay_epochs=int(
+            request.teacher_decay_epochs
+            if request.teacher_decay_epochs is not None
+            else training_config.get("teacher_decay_epochs", 800)
         ),
         warmup_loss_steps=int(training_config.get("warmup_loss_steps", 4)),
         epochs=int(request.epochs),
@@ -553,6 +569,11 @@ def train_start(request: TrainingRequest) -> dict:
         device=device_mode,
         num_workers=int(training_config.get("num_workers", 0)),
         log_interval=int(training_config.get("log_interval", 20)),
+        metric_eval_interval=int(
+            request.metric_eval_interval
+            if request.metric_eval_interval is not None
+            else training_config.get("metric_eval_interval", 5)
+        ),
         seed=int(training_config.get("seed", 42)),
         early_stopping_patience=int(
             request.early_stopping_patience

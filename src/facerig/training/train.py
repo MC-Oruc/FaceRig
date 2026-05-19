@@ -14,8 +14,7 @@ import time
 from typing import Any
 
 import torch
-from torch import nn
-from torch.utils.data import DataLoader, Subset, TensorDataset
+from torch.utils.data import DataLoader, Subset
 import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
@@ -60,6 +59,8 @@ class TrainingRunConfig:
     sequence_window: int = 128
     sequence_stride: int = 64
     final_teacher_forcing_ratio: float = 0.40
+    teacher_decay_start_epoch: int = 200
+    teacher_decay_epochs: int = 800
     warmup_loss_steps: int = 4
     epochs: int = 400
     batch_size: int = 256
@@ -69,6 +70,7 @@ class TrainingRunConfig:
     device: str = "auto"
     num_workers: int = 0
     log_interval: int = 10
+    metric_eval_interval: int = 5
     seed: int = 42
     early_stopping_patience: int = 30
     early_stopping_min_delta: float = 0.00001
@@ -127,6 +129,8 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         sequence_window=int(training_config.get("sequence_window", 128)),
         sequence_stride=int(training_config.get("sequence_stride", 64)),
         final_teacher_forcing_ratio=float(training_config.get("final_teacher_forcing_ratio", 0.40)),
+        teacher_decay_start_epoch=int(training_config.get("teacher_decay_start_epoch", 200)),
+        teacher_decay_epochs=int(training_config.get("teacher_decay_epochs", 800)),
         warmup_loss_steps=int(training_config.get("warmup_loss_steps", 4)),
         epochs=int(args.epochs or training_config.get("epochs", 400)),
         batch_size=int(args.batch_size or training_config.get("batch_size", 256)),
@@ -136,6 +140,7 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
         device=str(args.device or training_config.get("device", "auto")),
         num_workers=int(training_config.get("num_workers", 0)),
         log_interval=int(training_config.get("log_interval", 20)),
+        metric_eval_interval=int(training_config.get("metric_eval_interval", 5)),
         seed=int(training_config.get("seed", 42)),
         early_stopping_patience=int(training_config.get("early_stopping_patience", 30)),
         early_stopping_min_delta=float(training_config.get("early_stopping_min_delta", 0.00001)),
@@ -155,6 +160,15 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
 ProgressCallback = Callable[[dict], None]
 
 
+@dataclass(frozen=True)
+class _CudaTrainingTensors:
+    train_x: torch.Tensor
+    train_y: torch.Tensor
+    val_x: torch.Tensor
+    val_y: torch.Tensor
+    metadata: dict
+
+
 def train_model(
     config: TrainingRunConfig,
     progress_callback: ProgressCallback | None = None,
@@ -167,6 +181,7 @@ def train_model(
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(config.seed)
     device = resolve_device(config.device)
+    _configure_training_device(device)
     bundle = load_sequence_npz_dataset(
         config.data_path,
         config.input_size,
@@ -177,29 +192,34 @@ def train_model(
     run_metadata = _run_metadata(config, bundle.metadata)
     run_signature = _run_signature(run_metadata)
     run_id = _new_run_id(run_signature)
-    bundle = _move_dataset_to_device_if_useful(bundle, device, config.num_workers)
     train_indices, val_indices = split_indices(len(bundle.dataset), config.validation_split, config.seed)
     loader_generator = torch.Generator().manual_seed(config.seed)
+    cuda_tensors = _prepare_cuda_training_tensors(bundle, train_indices, val_indices, device)
+    dataset_metadata = cuda_tensors.metadata if cuda_tensors is not None else bundle.metadata
 
-    train_loader = DataLoader(
-        Subset(bundle.dataset, train_indices.tolist()),
-        batch_size=config.batch_size,
-        shuffle=True,
-        num_workers=config.num_workers,
-        generator=loader_generator,
-    )
-    train_eval_loader = DataLoader(
-        Subset(bundle.dataset, train_indices.tolist()),
-        batch_size=config.batch_size,
-        shuffle=False,
-        num_workers=config.num_workers,
-    )
-    val_loader = DataLoader(
-        Subset(bundle.dataset, val_indices.tolist()),
-        batch_size=config.batch_size,
-        shuffle=False,
-        num_workers=config.num_workers,
-    )
+    train_loader: DataLoader | None = None
+    train_eval_loader: DataLoader | None = None
+    val_loader: DataLoader | None = None
+    if cuda_tensors is None:
+        train_loader = DataLoader(
+            Subset(bundle.dataset, train_indices.tolist()),
+            batch_size=config.batch_size,
+            shuffle=True,
+            num_workers=config.num_workers,
+            generator=loader_generator,
+        )
+        train_eval_loader = DataLoader(
+            Subset(bundle.dataset, train_indices.tolist()),
+            batch_size=config.batch_size,
+            shuffle=False,
+            num_workers=config.num_workers,
+        )
+        val_loader = DataLoader(
+            Subset(bundle.dataset, val_indices.tolist()),
+            batch_size=config.batch_size,
+            shuffle=False,
+            num_workers=config.num_workers,
+        )
 
     model = FaceRigGRU(
         input_size=config.input_size,
@@ -261,10 +281,13 @@ def train_model(
                 "resume_checkpoint": str(config.resume_checkpoint) if config.resume_checkpoint else None,
                 "train_size": len(train_indices),
                 "validation_size": len(val_indices),
+                "cuda_fast_path": cuda_tensors is not None,
             }
         )
 
     last_training_checkpoint: str | None = None
+    last_train_rollout_metrics: dict[str, float] | None = None
+    last_val_metrics: dict[str, float] | None = None
 
     for epoch in range(start_epoch, config.epochs + 1):
         if _wait_if_paused(pause_event, stop_event):
@@ -273,32 +296,77 @@ def train_model(
             break
 
         teacher_forcing_ratio = _teacher_forcing_ratio(epoch, config)
-        train_metrics = _train_epoch(
-            model,
-            train_loader,
-            optimizer,
-            device,
-            epoch,
-            config,
-            teacher_forcing_ratio,
-            stop_event,
-            pause_event,
-        )
+        if cuda_tensors is not None:
+            train_metrics = _train_epoch_tensors(
+                model,
+                cuda_tensors.train_x,
+                cuda_tensors.train_y,
+                optimizer,
+                epoch,
+                config,
+                teacher_forcing_ratio,
+                stop_event,
+                pause_event,
+            )
+        else:
+            assert train_loader is not None
+            train_metrics = _train_epoch(
+                model,
+                train_loader,
+                optimizer,
+                device,
+                epoch,
+                config,
+                teacher_forcing_ratio,
+                stop_event,
+                pause_event,
+            )
         train_loss = train_metrics["loss"]
         if stop_event is not None and stop_event.is_set():
             stopped = True
             stop_reason = "aborted"
 
-        train_rollout_metrics = _evaluate(model, train_eval_loader, device, config)
+        evaluate_metrics = _should_evaluate_metrics(epoch, config)
+        if cuda_tensors is not None and evaluate_metrics:
+            train_rollout_metrics = _evaluate_tensors(
+                model,
+                cuda_tensors.train_x,
+                cuda_tensors.train_y,
+                config,
+            )
+            last_train_rollout_metrics = train_rollout_metrics
+        elif cuda_tensors is None and evaluate_metrics:
+            assert train_eval_loader is not None
+            train_rollout_metrics = _evaluate(model, train_eval_loader, device, config)
+            last_train_rollout_metrics = train_rollout_metrics
+        elif last_train_rollout_metrics is not None:
+            train_rollout_metrics = last_train_rollout_metrics
+        else:
+            train_rollout_metrics = dict(train_metrics)
         train_rollout_loss = train_rollout_metrics["loss"]
-        val_metrics = _evaluate(model, val_loader, device, config)
+        if cuda_tensors is not None and evaluate_metrics:
+            val_metrics = _evaluate_tensors(
+                model,
+                cuda_tensors.val_x,
+                cuda_tensors.val_y,
+                config,
+            )
+            last_val_metrics = val_metrics
+        elif cuda_tensors is None and evaluate_metrics:
+            assert val_loader is not None
+            val_metrics = _evaluate(model, val_loader, device, config)
+            last_val_metrics = val_metrics
+        elif last_val_metrics is not None:
+            val_metrics = last_val_metrics
+        else:
+            val_metrics = dict(train_metrics)
         val_loss = val_metrics["loss"]
         elapsed_seconds = time.perf_counter() - run_started_at
         avg_epoch_seconds = elapsed_seconds / max(1, epoch)
         remaining_seconds = avg_epoch_seconds * max(0, config.epochs - epoch)
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            best_state = {name: tensor.detach().cpu().clone() for name, tensor in model.state_dict().items()}
+            best_state = _clone_state_dict(model.state_dict())
         improved = val_loss < (early_stop_best_val_loss - config.early_stopping_min_delta)
         if improved:
             early_stop_best_val_loss = val_loss
@@ -466,13 +534,13 @@ def train_model(
     checkpoint = {
         "run_id": run_id,
         "run_signature": run_signature,
-        "model_state_dict": model.cpu().state_dict(),
+        "model_state_dict": _state_dict_cpu(model.state_dict()),
         "model_config": model.config_dict(),
         "training_config": _serializable_config(config),
         "metrics": metrics,
         "emotion_names": EMOTION_NAMES,
         "blendshape_names": BLENDSHAPE_NAMES,
-        "dataset_metadata": bundle.metadata,
+        "dataset_metadata": dataset_metadata,
     }
 
     config.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -499,20 +567,43 @@ def resolve_device(requested: str) -> torch.device:
     return torch.device(normalized)
 
 
-def _move_dataset_to_device_if_useful(
+def _configure_training_device(device: torch.device) -> None:
+    if device.type != "cuda":
+        return
+    if hasattr(torch, "set_float32_matmul_precision"):
+        torch.set_float32_matmul_precision("high")
+    if hasattr(torch.backends, "cudnn"):
+        torch.backends.cudnn.benchmark = True
+        if hasattr(torch.backends.cudnn, "allow_tf32"):
+            torch.backends.cudnn.allow_tf32 = True
+    if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+        torch.backends.cuda.matmul.allow_tf32 = True
+
+
+def _prepare_cuda_training_tensors(
     bundle,
+    train_indices: torch.Tensor,
+    val_indices: torch.Tensor,
     device: torch.device,
-    num_workers: int,
-):
-    if device.type != "cuda" or num_workers != 0:
-        return bundle
-    x = bundle.x.to(device)
-    y = bundle.y.to(device)
-    return type(bundle)(
-        dataset=TensorDataset(x, y),
-        x=x,
-        y=y,
-        metadata={**bundle.metadata, "resident_device": str(device)},
+) -> _CudaTrainingTensors | None:
+    if device.type != "cuda":
+        return None
+
+    x = bundle.x.to(device, non_blocking=True)
+    y = bundle.y.to(device, non_blocking=True)
+    train_indices = train_indices.to(device, non_blocking=True)
+    val_indices = val_indices.to(device, non_blocking=True)
+    metadata = {
+        **bundle.metadata,
+        "resident_device": str(device),
+        "cuda_fast_path": True,
+    }
+    return _CudaTrainingTensors(
+        train_x=x.index_select(0, train_indices).contiguous(),
+        train_y=y.index_select(0, train_indices).contiguous(),
+        val_x=x.index_select(0, val_indices).contiguous(),
+        val_y=y.index_select(0, val_indices).contiguous(),
+        metadata=metadata,
     )
 
 
@@ -528,15 +619,23 @@ def _train_epoch(
     pause_event: threading.Event | None = None,
 ) -> dict[str, float]:
     model.train()
-    totals = {name: 0.0 for name in LOSS_METRIC_NAMES}
+    totals = _new_loss_totals(device)
     total_windows = 0
     batch_generator = torch.Generator(device=device).manual_seed(config.seed + epoch)
     for x_batch, y_batch in loader:
         if _wait_if_paused(pause_event, stop_event):
             break
-        x_batch = x_batch.to(device)
-        y_batch = y_batch.to(device)
+        x_batch = x_batch.to(device, non_blocking=True)
+        y_batch = y_batch.to(device, non_blocking=True)
         optimizer.zero_grad(set_to_none=True)
+        teacher_forcing_mask = _teacher_forcing_mask(
+            x_batch.shape[0],
+            x_batch.shape[1],
+            teacher_forcing_ratio,
+            x_batch.device,
+            x_batch.dtype,
+            batch_generator,
+        )
         losses = _sequence_loss_components(
             model,
             x_batch,
@@ -544,18 +643,72 @@ def _train_epoch(
             config,
             teacher_forcing_ratio=teacher_forcing_ratio,
             batch_generator=batch_generator,
+            teacher_forcing_mask=teacher_forcing_mask,
         )
         loss = losses["loss"]
         loss.backward()
         optimizer.step()
         batch_size = x_batch.shape[0]
-        for name in LOSS_METRIC_NAMES:
-            totals[name] += float(losses[name].detach().cpu()) * batch_size
+        _accumulate_loss_totals(totals, losses, batch_size)
         total_windows += batch_size
-    return {name: value / max(1, total_windows) for name, value in totals.items()}
+    return _finalize_loss_totals(totals, total_windows)
 
 
-@torch.no_grad()
+def _train_epoch_tensors(
+    model: FaceRigGRU,
+    x: torch.Tensor,
+    y: torch.Tensor,
+    optimizer: torch.optim.Optimizer,
+    epoch: int,
+    config: TrainingRunConfig,
+    teacher_forcing_ratio: float,
+    stop_event: threading.Event | None = None,
+    pause_event: threading.Event | None = None,
+) -> dict[str, float]:
+    model.train()
+    totals = _new_loss_totals(x.device)
+    total_windows = 0
+    batch_size = max(1, min(int(config.batch_size), x.shape[0]))
+    shuffle_generator = torch.Generator(device=x.device).manual_seed(
+        config.seed * 1_000_003 + epoch
+    )
+    batch_generator = torch.Generator(device=x.device).manual_seed(config.seed + epoch)
+    order = torch.randperm(x.shape[0], device=x.device, generator=shuffle_generator)
+
+    for batch_indices in order.split(batch_size):
+        if _wait_if_paused(pause_event, stop_event):
+            break
+        x_batch = x.index_select(0, batch_indices)
+        y_batch = y.index_select(0, batch_indices)
+        optimizer.zero_grad(set_to_none=True)
+        teacher_forcing_mask = _teacher_forcing_mask(
+            x_batch.shape[0],
+            x_batch.shape[1],
+            teacher_forcing_ratio,
+            x_batch.device,
+            x_batch.dtype,
+            batch_generator,
+        )
+        losses = _sequence_loss_components(
+            model,
+            x_batch,
+            y_batch,
+            config,
+            teacher_forcing_ratio=teacher_forcing_ratio,
+            batch_generator=batch_generator,
+            teacher_forcing_mask=teacher_forcing_mask,
+        )
+        loss = losses["loss"]
+        loss.backward()
+        optimizer.step()
+        current_batch_size = x_batch.shape[0]
+        _accumulate_loss_totals(totals, losses, current_batch_size)
+        total_windows += current_batch_size
+
+    return _finalize_loss_totals(totals, total_windows)
+
+
+@torch.inference_mode()
 def _evaluate(
     model: FaceRigGRU,
     loader: DataLoader,
@@ -563,11 +716,11 @@ def _evaluate(
     config: TrainingRunConfig,
 ) -> dict[str, float]:
     model.eval()
-    totals = {name: 0.0 for name in LOSS_METRIC_NAMES}
+    totals = _new_loss_totals(device)
     total_windows = 0
     for x_batch, y_batch in loader:
-        x_batch = x_batch.to(device)
-        y_batch = y_batch.to(device)
+        x_batch = x_batch.to(device, non_blocking=True)
+        y_batch = y_batch.to(device, non_blocking=True)
         losses = _sequence_loss_components(
             model,
             x_batch,
@@ -577,10 +730,83 @@ def _evaluate(
             batch_generator=None,
         )
         batch_size = x_batch.shape[0]
-        for name in LOSS_METRIC_NAMES:
-            totals[name] += float(losses[name].detach().cpu()) * batch_size
+        _accumulate_loss_totals(totals, losses, batch_size)
         total_windows += batch_size
-    return {name: value / max(1, total_windows) for name, value in totals.items()}
+    return _finalize_loss_totals(totals, total_windows)
+
+
+@torch.inference_mode()
+def _evaluate_tensors(
+    model: FaceRigGRU,
+    x: torch.Tensor,
+    y: torch.Tensor,
+    config: TrainingRunConfig,
+) -> dict[str, float]:
+    model.eval()
+    totals = _new_loss_totals(x.device)
+    total_windows = 0
+    batch_size = max(1, x.shape[0])
+
+    for start in range(0, x.shape[0], batch_size):
+        current_batch_size = min(batch_size, x.shape[0] - start)
+        x_batch = x.narrow(0, start, current_batch_size)
+        y_batch = y.narrow(0, start, current_batch_size)
+        losses = _sequence_loss_components(
+            model,
+            x_batch,
+            y_batch,
+            config,
+            teacher_forcing_ratio=0.0,
+            batch_generator=None,
+        )
+        _accumulate_loss_totals(totals, losses, current_batch_size)
+        total_windows += current_batch_size
+
+    return _finalize_loss_totals(totals, total_windows)
+
+
+def _teacher_forcing_mask(
+    batch_size: int,
+    sequence_length: int,
+    teacher_forcing_ratio: float,
+    device: torch.device,
+    dtype: torch.dtype,
+    generator: torch.Generator | None,
+) -> torch.Tensor | None:
+    if (
+        sequence_length <= 1
+        or teacher_forcing_ratio <= 0.0
+        or teacher_forcing_ratio >= 1.0
+    ):
+        return None
+    random_values = torch.rand(
+        (batch_size, sequence_length - 1, 1),
+        device=device,
+        generator=generator,
+        dtype=dtype,
+    )
+    return random_values > teacher_forcing_ratio
+
+
+def _new_loss_totals(device: torch.device) -> dict[str, torch.Tensor]:
+    return {name: torch.zeros((), device=device) for name in LOSS_METRIC_NAMES}
+
+
+def _accumulate_loss_totals(
+    totals: dict[str, torch.Tensor],
+    losses: dict[str, torch.Tensor],
+    batch_size: int,
+) -> None:
+    for name in LOSS_METRIC_NAMES:
+        totals[name].add_(losses[name].detach() * batch_size)
+
+
+def _finalize_loss_totals(totals: dict[str, torch.Tensor], total_windows: int) -> dict[str, float]:
+    denominator = max(1, total_windows)
+    return {
+        name: float((value / denominator).detach().cpu())
+        for name, value in totals.items()
+    }
 
 
 def _sequence_loss(
@@ -590,6 +816,7 @@ def _sequence_loss(
     config: TrainingRunConfig,
     teacher_forcing_ratio: float,
     batch_generator: torch.Generator | None,
+    teacher_forcing_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     return _sequence_loss_components(
         model,
@@ -598,6 +825,7 @@ def _sequence_loss(
         config,
         teacher_forcing_ratio,
         batch_generator,
+        teacher_forcing_mask,
     )["loss"]
 
 
@@ -608,21 +836,34 @@ def _sequence_loss_components(
     config: TrainingRunConfig,
     teacher_forcing_ratio: float,
     batch_generator: torch.Generator | None,
+    teacher_forcing_mask: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     batch_size, sequence_length, _ = x_batch.shape
     hidden = model.initial_hidden(batch_size, x_batch.device, x_batch.dtype)
     previous_slice = _previous_face_slice(model)
+    step_values = torch.arange(sequence_length, device=x_batch.device, dtype=x_batch.dtype)
     predictions: list[torch.Tensor] = []
     previous_inputs: list[torch.Tensor] = []
     raw_nexts: list[torch.Tensor] = []
     previous_prediction: torch.Tensor | None = None
 
     for timestep in range(sequence_length):
-        x_step = x_batch[:, timestep, :].clone()
+        x_source = x_batch[:, timestep, :]
+        x_step = x_source
         if timestep > 0 and previous_prediction is not None:
-            if teacher_forcing_ratio <= 0.0:
+            if teacher_forcing_mask is not None:
+                x_step = x_source.clone()
+                use_model = teacher_forcing_mask[:, timestep - 1, :]
+                x_step[:, previous_slice] = torch.where(
+                    use_model,
+                    previous_prediction.detach(),
+                    x_step[:, previous_slice],
+                )
+            elif teacher_forcing_ratio <= 0.0:
+                x_step = x_source.clone()
                 x_step[:, previous_slice] = previous_prediction.detach()
             elif teacher_forcing_ratio < 1.0:
+                x_step = x_source.clone()
                 random_values = torch.rand(
                     (batch_size, 1),
                     device=x_batch.device,
@@ -636,7 +877,7 @@ def _sequence_loss_components(
                     x_step[:, previous_slice],
                 )
 
-        output = model(x_step, hidden, steps_since_reset=timestep)
+        output = model(x_step, hidden, steps_since_reset=step_values[timestep])
         hidden = output.hidden
         previous_prediction = output.next_face
         predictions.append(output.next_face)
@@ -692,16 +933,15 @@ def _sequence_loss_components(
 
 
 def _teacher_forcing_ratio(epoch: int, config: TrainingRunConfig) -> float:
-    if config.epochs <= 1:
-        return config.final_teacher_forcing_ratio
-    progress = (epoch - 1) / max(1, config.epochs - 1)
     final = float(max(0.0, min(1.0, config.final_teacher_forcing_ratio)))
-    if progress <= 0.4:
+    start_epoch = max(1, int(config.teacher_decay_start_epoch))
+    if epoch < start_epoch:
         return 1.0
-    if progress >= 0.9:
+    decay_epochs = max(1, int(config.teacher_decay_epochs))
+    progress = (epoch - start_epoch) / decay_epochs
+    if progress >= 1.0:
         return final
-    local = (progress - 0.4) / 0.5
-    return 1.0 + (final - 1.0) * local
+    return 1.0 + (final - 1.0) * max(0.0, progress)
 
 
 def _prefixed_metrics(prefix: str, metrics: dict[str, float]) -> dict[str, float]:
@@ -749,6 +989,8 @@ def _run_metadata(config: TrainingRunConfig, dataset_metadata: dict) -> dict:
             "validation_split": config.validation_split,
             "seed": config.seed,
             "final_teacher_forcing_ratio": config.final_teacher_forcing_ratio,
+            "teacher_decay_start_epoch": config.teacher_decay_start_epoch,
+            "teacher_decay_epochs": config.teacher_decay_epochs,
             "warmup_loss_steps": config.warmup_loss_steps,
         },
         "stop_rules": {
@@ -793,6 +1035,11 @@ def _new_run_id(signature: str) -> str:
 
 def _should_save_training_checkpoint(epoch: int, config: TrainingRunConfig) -> bool:
     return config.checkpoint_interval > 0 and epoch % config.checkpoint_interval == 0
+
+
+def _should_evaluate_metrics(epoch: int, config: TrainingRunConfig) -> bool:
+    interval = max(1, int(config.metric_eval_interval))
+    return epoch == 1 or epoch == config.epochs or epoch % interval == 0
 
 
 def _save_training_checkpoint(
@@ -877,6 +1124,13 @@ def _load_resume_checkpoint(
     if missing:
         raise ValueError(f"Resume checkpoint is missing fields: {', '.join(missing)}")
     return checkpoint
+
+
+def _clone_state_dict(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {
+        name: tensor.detach().clone() if torch.is_tensor(tensor) else tensor
+        for name, tensor in state.items()
+    }
 
 
 def _state_dict_cpu(state: dict[str, torch.Tensor] | None) -> dict[str, torch.Tensor] | None:

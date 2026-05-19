@@ -131,10 +131,11 @@
           <div class="train-left">
             <div class="form-subhead">Run Kurulumu</div>
             <div class="train-form">
-              <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="1000" value="400"></div>
+              <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="5000" value="3000"></div>
               <div class="input-group"><label>Batch Size</label><input id="trainBatch" type="number" min="1" max="8192" value="256"></div>
               <div class="input-group"><label>Learning Rate</label><input id="trainLr" type="number" min="0.000001" max="1" value="0.0005" step="0.0001"></div>
-              <div class="input-group"><label>Checkpoint Every</label><input id="checkpointInterval" type="number" min="0" max="1000" value="20"></div>
+              <div class="input-group"><label>Checkpoint Every</label><input id="checkpointInterval" type="number" min="0" max="1000" value="10"></div>
+              <div class="input-group"><label>Metric Every</label><input id="metricEvalInterval" type="number" min="1" max="1000" value="1"></div>
               <div class="input-group"><label>Resume From</label><select id="resumeCheckpoint"><option value="">Yeni run</option></select></div>
             </div>
             <div class="button-row">
@@ -156,10 +157,18 @@
             <progress id="trainProgress" max="1" value="0"></progress>
           </div>
           <div class="auto-stop-form">
+            <div class="form-subhead">Teacher Forcing</div>
+            <div class="rule-group">
+              <div class="input-group"><label>Final Ratio<input id="teacherFinalRatio" type="number" min="0" max="1" value="0" step="0.05"></label></div>
+              <div class="input-group"><label>Decay Start<input id="teacherDecayStartEpoch" type="number" min="1" max="5000" value="500"></label></div>
+            </div>
+            <div class="rule-group">
+              <div class="input-group"><label>Decay Epochs<input id="teacherDecayEpochs" type="number" min="1" max="5000" value="800"></label></div>
+            </div>
             <div class="form-subhead">Auto Stop Kuralları</div>
             <div class="rule-group">
               <div class="input-group"><label>Target Val<input id="targetValLoss" type="number" min="0" max="1" value="0.002" step="0.0001"></label></div>
-              <label class="toggle-field"><input id="stopOnTargetVal" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Val Target</span></label>
+              <label class="toggle-field"><input id="stopOnTargetVal" type="checkbox"><span class="toggle-switch"></span><span>Stop Val Target</span></label>
             </div>
             <div class="rule-group">
               <div class="input-group"><label>Target Train<input id="targetTrainLoss" type="number" min="0" max="1" value="0.0006" step="0.0001"></label></div>
@@ -167,15 +176,15 @@
             </div>
             <div class="rule-group">
               <div class="input-group"><label>Patience<input id="earlyPatience" type="number" min="1" max="400" value="30"></label></div>
-              <label class="toggle-field"><input id="stopOnPlateau" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Plateau</span></label>
+              <label class="toggle-field"><input id="stopOnPlateau" type="checkbox"><span class="toggle-switch"></span><span>Stop Plateau</span></label>
             </div>
             <div class="rule-group">
               <div class="input-group"><label>Divergence<input id="divergenceLoss" type="number" min="0" max="10" value="0.25" step="0.01"></label></div>
-              <label class="toggle-field"><input id="stopOnDivergence" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Divergence</span></label>
+              <label class="toggle-field"><input id="stopOnDivergence" type="checkbox"><span class="toggle-switch"></span><span>Stop Divergence</span></label>
             </div>
             <div class="rule-group">
               <div class="input-group"><label>Overfit Ratio<input id="overfitGapRatio" type="number" min="1" max="100" value="4" step="0.1"></label></div>
-              <label class="toggle-field"><input id="stopOnOverfit" type="checkbox" checked><span class="toggle-switch"></span><span>Stop Overfit</span></label>
+              <label class="toggle-field"><input id="stopOnOverfit" type="checkbox"><span class="toggle-switch"></span><span>Stop Overfit</span></label>
             </div>
             <div class="rule-group">
               <div class="input-group"><label>Min Delta<input id="earlyMinDelta" type="number" min="0" max="1" value="0.00001" step="0.00001"></label></div>
