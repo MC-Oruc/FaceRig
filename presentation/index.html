@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Parametre Bazlı ARKit Face Rig Modeli</title>
+  <link rel="stylesheet" href="styles.css">
+  
+  <!-- Three.js for 3D Mesh Viewer (If needed by other elements) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+
+  <!-- Chart.js for Training Metrics -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Generated Chart Data -->
+  <script src="chart_data.js"></script>
+</head>
+<body>
+  <!-- Background Particles -->
+  <canvas id="particles-canvas"></canvas>
+
+  <!-- Theme Toggle -->
+  <button class="theme-toggle" id="theme-toggle" title="Tema Değiştir">🌙</button>
+
+  <div id="presentation">
+    
+    <!-- 1. TITLE SLIDE -->
+    <div class="slide">
+      <div class="slide-number">01</div>
+      <div class="orb orb-cyan" style="width: 400px; height: 400px; top: -100px; left: -100px;"></div>
+      <div class="center-content animate-in">
+        <span class="tag tag-cyan">Grup 21 Proje Sunumu</span>
+        <h1 class="gradient-text">Parametre Bazlı<br>ARKit Face Rig Modeli</h1>
+        <div class="divider"></div>
+        <p class="subtitle">Örüntü Tanıma Dersi Projesi &bull; 2026</p>
+      </div>
+      <div class="two-col animate-in" style="max-width: 800px; margin-top: 40px;">
+        <div class="glass-card center-content" style="padding: 20px;">
+          <p style="font-size: 1.1rem; color: var(--accent-cyan); text-transform: uppercase;">1221602001</p>
+          <h3 style="margin-bottom: 0;">Lokman Baturay Efe</h3>
+        </div>
+        <div class="glass-card center-content" style="padding: 20px;">
+          <p style="font-size: 1.1rem; color: var(--accent-purple); text-transform: uppercase;">1221602089</p>
+          <h3 style="margin-bottom: 0;">Kaan Yıldız</h3>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. PROJECT GOAL -->
+    <div class="slide">
+      <div class="slide-number">02</div>
+      <div class="two-col" style="max-width: 1100px;">
+        <div class="animate-in">
+          <span class="tag tag-purple">Projenin Amacı</span>
+          <h2>Duygudan İfadeye Doğal Geçiş</h2>
+          <p>
+            Bu proje, ARKit tabanlı yüz riglerinde kullanılmak üzere <strong>parametre bazlı bir yüz ifade sistemi</strong> geliştirmeyi amaçlar. 
+            Sistem dışarıdan gelen soyut duygu değerlerini işleyerek 24 adet somut blendshape deformasyonuna dönüştürür.
+          </p>
+          <ul class="feature-list" style="margin-top: 20px;">
+            <li>Seyrek (sparse) gelen duygu güncellemelerinde yüzü donuk bırakmaz.</li>
+            <li>Önceki yüz durumu ve zaman bilgisini (delta time) hesaba katar.</li>
+            <li>Mikro hareketlerle doğal bir yaşam hissi (lifelike behavior) sunar.</li>
+            <li>60 FPS gerçek zamanlı çıkarım (inference) hedeflenmiştir.</li>
+          </ul>
+        </div>
+        <div class="image-glow animate-in">
+          <img src="assets/hero_face_mesh.png" alt="Hero Face Mesh" class="slide-image">
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. LIMITATIONS OF MLP -->
+    <div class="slide">
+      <div class="slide-number">03</div>
+      <div class="center-content animate-in" style="margin-bottom: 30px;">
+        <span class="tag tag-red">Problem Analizi</span>
+        <h2>Mevcut Yaklaşımın (MLP) Sınırları</h2>
+        <p style="max-width: 800px;">İlk fazda geliştirilen basit Feed-Forward (MLP) modeli sadece mevcut girdi vektörüne (Input) odaklanıyordu. Bu durum pratik kullanımda ciddi tutarsızlıklara yol açtı.</p>
+      </div>
+      <div class="three-col animate-in" style="max-width: 1100px;">
+        <div class="glass-card">
+          <h3 style="color: var(--accent-red); margin-bottom: 15px;">Hafıza Yokluğu</h3>
+          <p style="font-size: 1.15rem;">MLP'nin iç hafızası (hidden state) yoktur. Sadece kendisine o an verilen input'a göre cevap üretir. Geçmiş saniyelerdeki eğilimi (momentum) bilmez.</p>
+        </div>
+        <div class="glass-card">
+          <h3 style="color: var(--accent-amber); margin-bottom: 15px;">Duygu Boşlukları</h3>
+          <p style="font-size: 1.15rem;">Duygu güncellemeleri düzenli gelmez (örn: t=0s'de gelir, t=15s'ye kadar gelmez). MLP modeli bu uzun boşluklarda kararsızlaşır veya yüzü dondurur.</p>
+        </div>
+        <div class="glass-card">
+          <h3 style="color: var(--accent-cyan); margin-bottom: 15px;">Hata Birikimi</h3>
+          <p style="font-size: 1.15rem;">Modelin kendi önceki çıktısını tekrar input olarak aldığı döngüsel (auto-regressive) sistemlerde, tek karelik model zamanla pozisyon hatası (drift) biriktirir.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. SOLUTION: GRU -->
+    <div class="slide">
+      <div class="slide-number">04</div>
+      <div class="orb orb-purple" style="width: 500px; height: 500px; right: -100px; bottom: -100px;"></div>
+      <div class="two-col" style="max-width: 1200px;">
+        <div class="animate-in">
+          <span class="tag tag-amber">Çözüm Mimarisi</span>
+          <h2>Zaman Bağlamı İçin GRU</h2>
+          <p>
+            Yeni <strong>GRU (Gated Recurrent Unit)</strong> tabanlı model, problemin bir <em>sekans devam ettirme</em> problemi olduğunu kabullenir. Yalnızca tek kare tahmin yapmaz, yüzün davranış sekansını doğal şekilde bağlamlandırır.
+          </p>
+          <table class="data-table" style="margin-top: 20px;">
+            <tr><th>Özellik</th><th>Eski Yaklaşım (MLP)</th><th>Yeni Yaklaşım (GRU)</th></tr>
+            <tr><td>Bağlam (Context)</td><td class="old">Sadece Input</td><td class="new">Input + Hidden State</td></tr>
+            <tr><td>Kullanım Tipi</td><td class="old">Tek Adım Tahmin</td><td class="new">Sekans (Zaman Modeli)</td></tr>
+            <tr><td>Geçmişin Etkisi</td><td class="old">Sadece Referans Poz</td><td class="new">İç Hafıza ile Taşınır</td></tr>
+          </table>
+        </div>
+        <div class="image-glow animate-in">
+          <img src="assets/gru_architecture.png" alt="GRU Architecture" class="slide-image">
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. GRU INTERNAL GATES -->
+    <div class="slide">
+      <div class="slide-number">05</div>
+      <div class="two-col" style="max-width: 1100px;">
+        <div class="animate-in">
+          <span class="tag tag-blue">Derin Öğrenme</span>
+          <h2>GRU Hücresi: Kapı Mekanizmaları</h2>
+          <p>GRU, LSTM'e göre daha az parametreli ve performanslıdır. FaceRig modelimizdeki GRU hücresi 64 boyutlu bir gizli duruma (hidden size) sahiptir.</p>
+          <ul class="feature-list" style="margin-top: 15px;">
+            <li><strong style="color: var(--accent-magenta);">Update Gate (Güncelleme Kapısı):</strong> Geçmiş bilginin ne kadarının geleceğe aktarılacağını belirler. (Duygu sabit kaldığında yüzün pozu koruması).</li>
+            <li><strong style="color: var(--accent-cyan);">Reset Gate (Sıfırlama Kapısı):</strong> Geçmiş bilginin ne kadarının unutulacağını belirler. (Ani sürpriz veya öfke değişimlerinde eski mimiklerin hızla silinmesi).</li>
+            <li><strong style="color: var(--accent-green);">Candidate Hidden State:</strong> Yeni input ile hesaplanan potansiyel yeni yüz eğilimi.</li>
+          </ul>
+        </div>
+        <div class="glass-card animate-in center-content" style="padding: 30px;">
+          <h3 style="color: var(--text-primary); margin-bottom: 20px;">Matematiksel Gösterim</h3>
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 1.1rem; line-height: 2; text-align: left; color: var(--text-secondary);">
+            <span style="color: var(--accent-magenta);">z<sub>t</sub></span> = σ(W<sub>z</sub> &middot; [h<sub>t-1</sub>, x<sub>t</sub>])<br>
+            <span style="color: var(--accent-cyan);">r<sub>t</sub></span> = σ(W<sub>r</sub> &middot; [h<sub>t-1</sub>, x<sub>t</sub>])<br>
+            <span style="color: var(--accent-green);">h̃<sub>t</sub></span> = tanh(W &middot; [<span style="color: var(--accent-cyan);">r<sub>t</sub></span> &times; h<sub>t-1</sub>, x<sub>t</sub>])<br>
+            h<sub>t</sub> = (1 - <span style="color: var(--accent-magenta);">z<sub>t</sub></span>) &times; h<sub>t-1</sub> + <span style="color: var(--accent-magenta);">z<sub>t</sub></span> &times; <span style="color: var(--accent-green);">h̃<sub>t</sub></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. GRU & FACIAL MOVEMENT -->
+    <div class="slide">
+      <div class="slide-number">06</div>
+      <div class="center-content animate-in" style="margin-bottom: 30px;">
+        <span class="tag tag-amber">Kavramsal İlişki</span>
+        <h2>GRU ve İnsan Mimikleri</h2>
+        <p style="max-width: 900px;">İnsan yüzü mekanik bir motor değildir; kasların gerilimi, gevşemesi ve önceki duygusal durumun birikimi ile çalışır. GRU tam olarak bu "birikim" mantığını modeller.</p>
+      </div>
+      <div class="two-col animate-in" style="max-width: 1000px; gap: 40px;">
+        <div class="glass-card" style="border-top: 4px solid var(--accent-blue);">
+          <h3>Mimik Momentum (Hız)</h3>
+          <p style="font-size: 1.15rem;">Eğer dudaklar yavaşça gülümsüyorsa (x_t), GRU hücresi önceki adımlardaki hızı (h_{t-1}) hatırlar ve gülümsemenin ivmesini doğal bir eğriyle yumuşatır (Interpolasyon).</p>
+        </div>
+        <div class="glass-card" style="border-top: 4px solid var(--accent-red);">
+          <h3>Ani Şok ve İptal (Reset)</h3>
+          <p style="font-size: 1.15rem;">Bir patlama anında (Sürpriz/Korku girdiğinde), GRU'nun <em>Reset Gate</em> mekanizması tetiklenir, önceki rahatlamış (neutral) bağlamı anında çöpe atıp kasları maksimum gerilime odaklar.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. 3K EPOCH CHART -->
+    <div class="slide">
+      <div class="slide-number">07</div>
+      <div class="center-content animate-in" style="margin-bottom: 20px;">
+        <span class="tag tag-red">Eğitim Sonuçları</span>
+        <h2>3.000 Epoch Eğitim Başarımı</h2>
+        <p>Ağın Train, Validation ve Pose kayıplarının logaritmik ölçekte 3000 epoch boyunca değişimi. <br>Overfitting'i engellemek için Teacher Forcing oranı (1.0 -> 0.0) lineer olarak düşürülmüştür.</p>
+      </div>
+      <div class="glass-card animate-in" style="width: 100%; max-width: 1050px; padding: 20px; height: 500px;">
+        <canvas id="trainingChart"></canvas>
+      </div>
+    </div>
+
+    <!-- 8. DETAILED CHART ANALYSIS -->
+    <div class="slide">
+      <div class="slide-number">08</div>
+      <div class="center-content animate-in" style="margin-bottom: 30px;">
+        <span class="tag tag-amber">Grafik Analizi</span>
+        <h2>Neden Train Loss Önce Düşük Sonra Artıyor?</h2>
+        <p style="max-width: 900px;">İlk bakışta garip görünen grafik hareketleri, modelin öğrenme stratejisini ve sağlıklı bir şekilde <em>Inference Moduna</em> geçtiğini göstermektedir. Overfit (Aşırı Uyum) yoktur.</p>
+      </div>
+      <div class="three-col animate-in" style="max-width: 1100px;">
+        <div class="glass-card">
+          <h3 style="color: #fbc02d; margin-bottom: 15px;">Aşırı Düşük Başlangıç</h3>
+          <p style="font-size: 1.15rem;">Eğitimin başlarında <strong>Teacher Forcing</strong> (%100) açıktır. Model kendi ürettiği hatalı pozisyonu değil, <em>gerçek önceki frame'i</em> gördüğü için Train Loss yapay olarak çok düşük çıkar.</p>
+        </div>
+        <div class="glass-card">
+          <h3 style="color: #00d4ff; margin-bottom: 15px;">Epoch 560 Sonrası Yükseliş</h3>
+          <p style="font-size: 1.15rem;">Teacher oranı kademeli olarak azaltıldıkça (Decay), model kendi tahminiyle baş başa kalır. Hatalar birikmeye başladığı için Train Loss yükselir, ancak bu beklenen, doğal bir zorlanma sürecidir.</p>
+        </div>
+        <div class="glass-card">
+          <h3 style="color: #00e676; margin-bottom: 15px;">Sonlara Doğru Yakınsama</h3>
+          <p style="font-size: 1.15rem;">Eğitimin sonlarına doğru <strong>Train, Rollout ve Val</strong> kayıpları birbirine yapışır. Val kaybının Rollout'tan bile düşük kalması çok iyi bir sinyaldir; modelin gerçek <em>Inference</em> moduna başarıyla yaklaştığını gösterir.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 9. MODEL METRICS DETAILS -->
+    <div class="slide">
+      <div class="slide-number">09</div>
+      <div class="two-col" style="max-width: 1100px;">
+        <div class="animate-in">
+          <span class="tag tag-cyan">Performans</span>
+          <h2>Nihai Model Metrikleri</h2>
+          <p>Model başarıyla hedef kayıp (loss) değerlerinin altına indi. Pose, hız, ve ivme (jerk) kısıtlamaları optimum seviyede dengelendi.</p>
+          <ul class="feature-list" style="margin-top: 15px;">
+            <li><strong>Final Train Loss:</strong> 0.0012</li>
+            <li><strong>Final Val Loss:</strong> 0.0010</li>
+            <li><strong>Best Val Loss:</strong> 0.00104</li>
+          </ul>
+        </div>
+        <div class="glass-card animate-in" style="padding: 30px;">
+          <h3 style="color: var(--accent-cyan); text-align: center; margin-bottom: 20px;">Çoklu Hata Bileşenleri (Loss Components)</h3>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 15px; align-items: center;">
+            <span style="color: var(--text-dim); font-size: 1.2rem;">Pose Loss (Mutlak Konum):</span>
+            <span style="font-family: monospace; color: var(--text-primary); font-size: 1.25rem; font-weight: 600;">0.000878</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 15px; align-items: center;">
+            <span style="color: var(--text-dim); font-size: 1.2rem;">Velocity Loss (Hız Tutarlılığı):</span>
+            <span style="font-family: monospace; color: var(--text-primary); font-size: 1.25rem; font-weight: 600;">0.000079</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 15px; align-items: center;">
+            <span style="color: var(--text-dim); font-size: 1.2rem;">Jerk Loss (Sarsıntı / İvme Değişimi):</span>
+            <span style="font-family: monospace; color: var(--text-primary); font-size: 1.25rem; font-weight: 600;">0.000135</span>
+          </div>
+          <div class="divider" style="width: 100%; margin: 15px 0; background: var(--glass-border);"></div>
+          <p style="font-size: 1.15rem; text-align: center; color: var(--text-dim);">Düşük sarsıntı (Jerk) ve yumuşak hız (Velocity) profili, mimiklerin çok doğal ve insansı (lifelike) akmasını sağlamaktadır.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 10. SYNTHETIC DATA PIPELINE -->
+    <div class="slide">
+      <div class="slide-number">10</div>
+      <div class="center-content animate-in" style="margin-bottom: 30px;">
+        <span class="tag tag-green">Veri Üretimi</span>
+        <h2>Sentetik Veri Boru Hattı</h2>
+        <p style="max-width: 900px;">GRU ağının zaman bağlamını öğrenebilmesi için rastgele aralıklarla güncellenen, aralarda yumuşak geçişler ve mikro hareketler barındıran veri üretilir. Gürültü (Temperature = 0.35) parametresiyle çeşitlilik sağlanır.</p>
+      </div>
+      <div class="animate-in" style="width: 100%; max-width: 1000px;">
+        <img src="assets/synthetic_pipeline.png" alt="Data Pipeline" class="slide-image" style="max-height: 250px; margin-bottom: 30px;">
+        
+        <div class="pipeline">
+          <div class="pipeline-step">Neutral Başlangıç</div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-step">Seyrek Emotion Update</div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-step">Target Şablon Eşleme</div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-step">Yumuşak Geçiş (Lerp)</div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-step">Micro Motion & Constraint</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 11. BLENDSHAPES & EMOTIONS -->
+    <div class="slide">
+      <div class="slide-number">11</div>
+      <div class="two-col" style="max-width: 1200px;">
+        <div class="animate-in scroll-col">
+          <span class="tag tag-cyan">Çıktılar</span>
+          <h2>24 ARKit Blendshape</h2>
+          <p style="margin-bottom: 20px;">Model 7 temel duygu parametresinden, çakışma kısıtlamalarını (constraints) ihlal etmeyen 24 hedeflik ağ deformasyon (blendshape) sonucu üretir.</p>
+          
+          <div class="code-block" style="padding: 15px; font-size: 1.15rem; color: var(--accent-cyan); line-height: 1.6;">
+            browDown(L/R), browInnerUp, browOuterUp(L/R), <br>
+            eyeSquint(L/R), eyeWide(L/R), cheekSquint(L/R), <br>
+            noseSneer(L/R), mouthSmile(L/R), mouthFrown(L/R), <br>
+            mouthPress(L/R), mouthDimple(L/R), <br>
+            mouthStretch(L/R), mouthUpperUp
+          </div>
+
+          <div style="margin-top: 25px;">
+            <img src="assets/emotion_icons.png" alt="Emotions" style="width: 100%; border-radius: 8px;">
+            <p style="font-size: 1.1rem; text-align: center; margin-top: 10px; color: var(--text-dim);">Desteklenen 7 Temel Duygu Girdisi</p>
+          </div>
+        </div>
+        <div class="image-glow animate-in">
+          <img src="assets/blendshape_face.png" alt="Blendshapes Face" class="slide-image" style="max-height: 500px;">
+        </div>
+      </div>
+    </div>
+
+    <!-- 12. ONNX AND OPTIMIZATION -->
+    <div class="slide">
+      <div class="slide-number">12</div>
+      <div class="two-col" style="max-width: 1100px;">
+        <div class="animate-in">
+          <span class="tag tag-magenta">Optimizasyon</span>
+          <h2>Model İhracı (ONNX)</h2>
+          <p>
+            PyTorch ile eğitilen son GRU modeli doğrudan ürün ortamında çalıştırılmaz. Performans ve taşınabilirlik için <strong>ONNX (Open Neural Network Exchange) Opset 18</strong> formatına dönüştürülür.
+          </p>
+          <ul class="feature-list" style="margin-top: 15px;">
+            <li>Bağımlılıkları azaltır (PyTorch'a ihtiyaç duyulmaz).</li>
+            <li>Oyun motorlarında (Unity, Unreal Engine) doğrudan kullanılabilir.</li>
+            <li>CPU tabanlı çıkarım (inference) sürelerini mikrosaniye seviyelerine çeker.</li>
+          </ul>
+        </div>
+        <div class="glass-card animate-in center-content" style="padding: 30px;">
+          <h3 style="color: var(--text-primary); margin-bottom: 20px;">Export Pipeline</h3>
+          <div style="font-family: monospace; font-size: 1.1rem; line-height: 2.2; color: var(--text-secondary);">
+            facerig_gru.pt (Training Checkpoint)<br>
+            &darr; <em>torch.onnx.export()</em><br>
+            <span style="color: var(--accent-cyan);">ONNX Graph Optimizasyonu (Constant Folding)</span><br>
+            &darr;<br>
+            <strong>facerig_gru.onnx (Production Ready)</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 13. WEB UI ARCHITECTURE -->
+    <div class="slide">
+      <div class="slide-number">13</div>
+      <div class="orb orb-blue" style="width: 400px; height: 400px; left: -50px; bottom: -50px;"></div>
+      <div class="two-col" style="max-width: 1100px;">
+        <div class="animate-in">
+          <span class="tag tag-purple">Arayüz Altyapısı</span>
+          <h2>Gelişmiş Web Arayüzü</h2>
+          <p>
+            FaceRig projesi sadece bir yapay zeka modelinden ibaret değildir. Geliştiricilerin model sonuçlarını 
+            anında görselleştirebileceği tam teşekküllü bir web arayüzüne sahiptir.
+          </p>
+          <ul class="feature-list" style="margin-top: 15px;">
+            <li><strong>FastAPI & WebSockets:</strong> Gerçek zamanlı ve düşük gecikmeli veri akışı (Inference, Telemetri, Log).</li>
+            <li><strong>Modüler Tasarım:</strong> Inference, Pipeline, Data, Training ve Metrics modülleri.</li>
+            <li><strong>Three.js Entegrasyonu:</strong> Tarayıcıda 3D donanım hızlandırmalı (.glb) render ve mesh deformasyonu.</li>
+          </ul>
+        </div>
+        <div class="glass-card center-content animate-in" style="padding: 40px 20px;">
+          <h3 class="gradient-text">Mimari Akış</h3>
+          <p style="font-size: 1.15rem; margin-top: 10px; margin-bottom: 20px;">Tarayıcı ile Pytorch modeli arasındaki 60FPS köprü.</p>
+          <div class="code-block" style="text-align: left; padding: 20px; width: 100%; font-size: 1.15rem; color: var(--text-secondary);">
+            [ Tarayıcı (WebSockets) ]<br>
+            &nbsp;&nbsp;&nbsp;↓ JSON<br>
+            [ FastAPI Server ]<br>
+            &nbsp;&nbsp;&nbsp;↓ numpy / tensor<br>
+            [ PyTorch GRU ]<br>
+            &nbsp;&nbsp;&nbsp;↓ 24 blendshapes<br>
+            [ Three.js ARKitMesh ]
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 14. CONCLUSION -->
+    <div class="slide">
+      <div class="slide-number">14</div>
+      <div class="orb orb-blue" style="width: 500px; height: 500px; left: 50%; top: 50%; transform: translate(-50%, -50%);"></div>
+      <div class="center-content animate-in" style="max-width: 800px; z-index: 10;">
+        <span class="tag tag-cyan">Sonuç</span>
+        <h1 class="gradient-text">Teşekkürler!</h1>
+        <p style="font-size: 1.2rem; margin-bottom: 30px;">
+          Bu projede duygu parametrelerinden yüz blendshape değerleri üreten, zaman bağlamına sahip (GRU), yüksek performanslı
+           ve görsel web arayüzü ile desteklenen bütüncül bir <strong>FaceRig sistemi</strong> başarıyla geliştirilmiştir.
+        </p>
+        
+        <p style="margin-top: 40px; font-size: 1.1rem; color: var(--text-dim); letter-spacing: 2px;">
+          TRAKYA ÜNİVERSİTESİ &bull; BİLGİSAYAR MÜHENDİSLİĞİ &bull; ÖRÜNTÜ TANIMA 2026
+        </p>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="nav-bar">
+    <div class="progress-bar"><div id="progress-fill" class="progress-fill" style="width: 0%"></div></div>
+    <div id="slide-counter" class="slide-counter">1 / 14</div>
+  </div>
+  
+  <div class="key-hint">İlerlemek için &rarr; veya Space tuşlarını kullanın</div>
+
+  <script src="app.js"></script>
+  
+  <!-- Initialize Chart.js for Slide 7 -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const ctx = document.getElementById('trainingChart');
+        if (ctx) {
+            Chart.defaults.font.family = "'Inter', sans-serif";
+            
+            window.trainingChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: typeof chartEpochs !== 'undefined' ? chartEpochs : [],
+                    datasets: [
+                        {
+                            label: 'Train Loss',
+                            data: typeof chartTrainLoss !== 'undefined' ? chartTrainLoss : [],
+                            borderColor: '#fbc02d',
+                            backgroundColor: 'transparent',
+                            borderWidth: 3,
+                            tension: 0.4,
+                            pointRadius: 0,
+                            fill: false
+                        },
+                        {
+                            label: 'Train Rollout',
+                            data: typeof chartRolloutLoss !== 'undefined' ? chartRolloutLoss : [],
+                            borderColor: '#00e676',
+                            backgroundColor: 'transparent',
+                            borderWidth: 3,
+                            tension: 0.4,
+                            pointRadius: 0,
+                            fill: false
+                        },
+                        {
+                            label: 'Val Loss',
+                            data: typeof chartValLoss !== 'undefined' ? chartValLoss : [],
+                            borderColor: '#00d4ff',
+                            backgroundColor: 'transparent',
+                            borderWidth: 3,
+                            tension: 0.4,
+                            pointRadius: 0,
+                            fill: false
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false,
+                    },
+                    scales: {
+                        y: {
+                            type: 'logarithmic',
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                            ticks: {
+                                color: 'rgba(232, 234, 246, 0.6)',
+                                font: { size: 14 },
+                                callback: function(value) {
+                                    if (value === 0.001 || value === 0.01 || value === 0.1) return value;
+                                    return '';
+                                }
+                            }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { 
+                                maxTicksLimit: 10, 
+                                color: 'rgba(232, 234, 246, 0.6)',
+                                font: { size: 14 }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            labels: { 
+                                usePointStyle: true, 
+                                padding: 20, 
+                                color: 'rgba(232, 234, 246, 0.6)',
+                                font: { size: 15 }
+                            }
+                        },
+                        tooltip: {
+                            backgroundColor: 'rgba(15, 15, 35, 0.9)',
+                            titleColor: '#fff',
+                            bodyColor: '#e8eaf6',
+                            borderColor: 'rgba(255, 255, 255, 0.1)',
+                            borderWidth: 1
+                        }
+                    }
+                }
+            });
+
+            window.updateChartTheme = function() {
+                if (!window.trainingChartInstance) return;
+                const isLight = document.body.classList.contains('light-mode');
+                
+                const textColor = isLight ? 'rgba(26, 26, 46, 0.65)' : 'rgba(232, 234, 246, 0.6)';
+                const gridColor = isLight ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.05)';
+                const tooltipBg = isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(15, 15, 35, 0.9)';
+                const tooltipText = isLight ? '#1a1a2e' : '#fff';
+                const tooltipBorder = isLight ? 'rgba(0, 0, 0, 0.1)' : 'rgba(255, 255, 255, 0.1)';
+
+                const chart = window.trainingChartInstance;
+                chart.options.scales.x.ticks.color = textColor;
+                chart.options.scales.y.ticks.color = textColor;
+                chart.options.scales.y.grid.color = gridColor;
+                chart.options.plugins.legend.labels.color = textColor;
+                chart.options.plugins.tooltip.backgroundColor = tooltipBg;
+                chart.options.plugins.tooltip.titleColor = tooltipText;
+                chart.options.plugins.tooltip.bodyColor = tooltipText;
+                chart.options.plugins.tooltip.borderColor = tooltipBorder;
+                
+                chart.data.datasets[0].borderColor = isLight ? '#d4950a' : '#fbc02d'; // Yellow
+                chart.data.datasets[1].borderColor = isLight ? '#00a854' : '#00e676'; // Green
+                chart.data.datasets[2].borderColor = isLight ? '#0091b3' : '#00d4ff'; // Cyan
+                
+                chart.update();
+            };
+            
+            window.updateChartTheme();
+        }
+    });
+  </script>
+</body>
+</html>
