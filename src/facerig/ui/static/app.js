@@ -22,6 +22,7 @@ const state = {
   gltfLoaderClass: null,
   gltfLoaderPromise: null,
   model: { selected: "", options: [] },
+  dataset: { selected: "", options: [] },
   analytics: { selected: "", options: [] },
   lossChart: null,
   metricsChart: null,
@@ -260,7 +261,14 @@ function renderModelSelect() {
   }
 
   select.innerHTML = state.model.options.map((entry) => {
-    const group = entry.group === "checkpoint" ? "CP" : "MODEL";
+    const groupLabels = {
+      trained: "RUN",
+      root: "KOK",
+      legacy: "GIT",
+      checkpoint: "CP",
+      selected: "SECILI",
+    };
+    const group = groupLabels[entry.group] || "MODEL";
     const size = Number.isFinite(Number(entry.size_mb)) ? `${Number(entry.size_mb).toFixed(2)} MB` : "";
     const label = `${group} | ${entry.label} ${size ? `| ${size}` : ""}`;
     return `<option value="${escapeHtml(entry.path)}">${escapeHtml(label)}</option>`;
@@ -574,7 +582,7 @@ function setupTabs() {
       $(button.dataset.tab).classList.add("active");
       if (button.dataset.tab === "metrics") loadMetrics();
       if (button.dataset.tab === "training") {
-        loadData();
+        loadDatasets();
         loadCheckpoints();
       }
     });
@@ -612,6 +620,7 @@ async function init() {
   setupScaleToggles();
   if ($("styleA")) updateSliderFill($("styleA"));
   setupCollapsibles();
+  loadDatasets();
   loadCheckpoints();
   loadModels();
   updateBars();
@@ -717,6 +726,10 @@ function setupButtons() {
   on("inferenceFps", "change", () => {
     state.inferenceFps = clampNumber($("inferenceFps").value, 1, 60, 12);
     $("inferenceFps").value = String(Math.round(state.inferenceFps));
+  });
+  on("trainingDataset", "change", async () => {
+    state.dataset.selected = $("trainingDataset").value;
+    await loadData(state.dataset.selected);
   });
   on("renderFps", "change", () => {
     state.renderFps = clampNumber($("renderFps").value, 1, 60, 30);
@@ -1017,8 +1030,46 @@ function updateBars() {
   });
 }
 
-async function loadData() {
-  const data = await api("/api/data");
+async function loadDatasets() {
+  const select = $("trainingDataset");
+  try {
+    const datasets = await api("/api/datasets");
+    state.dataset = datasets;
+    renderDatasetSelect();
+    await loadData(state.dataset.selected);
+  } catch (error) {
+    if (select) {
+      select.innerHTML = `<option value="">Dataset listesi alınamadı</option>`;
+    }
+    renderDatasetDetails({ data_exists: false, error: error.message });
+  }
+}
+
+function renderDatasetSelect() {
+  const select = $("trainingDataset");
+  if (!select) return;
+  const options = state.dataset.options || [];
+  if (!options.length) {
+    select.innerHTML = `<option value="">Dataset yok</option>`;
+    return;
+  }
+  select.innerHTML = options.map((item) => {
+    const frames = Number(item.frames);
+    const frameText = Number.isFinite(frames) ? `${frames.toLocaleString()} frame` : "frame ?";
+    const sizeText = Number.isFinite(Number(item.size_mb)) ? `${Number(item.size_mb).toFixed(1)} MB` : "size ?";
+    const label = `${item.kind} | ${item.name} | ${frameText} | ${sizeText}`;
+    return `<option value="${escapeHtml(item.path)}">${escapeHtml(label)}</option>`;
+  }).join("");
+  const selected = state.dataset.selected || options.find((item) => item.selected)?.path || options[0].path;
+  if (options.some((item) => item.path === selected)) {
+    select.value = selected;
+    state.dataset.selected = selected;
+  }
+}
+
+async function loadData(path = state.dataset.selected) {
+  const query = path ? `?path=${encodeURIComponent(path)}` : "";
+  const data = await api(`/api/data${query}`);
   renderDatasetDetails(data);
 }
 
@@ -1027,7 +1078,8 @@ function renderDatasetDetails(data) {
   if (!container) return;
   
   if (!data || !data.data_exists) {
-    container.innerHTML = `<div class="muted padding-12">Dataset dosyası bulunamadı. Önce synthetic data üret.</div>`;
+    const errorText = data?.error ? `<div class="muted padding-12">${escapeHtml(data.error)}</div>` : "";
+    container.innerHTML = `<div class="muted padding-12">Dataset dosyası bulunamadı. Önce synthetic veya BEAT processed data üret.</div>${errorText}`;
     return;
   }
 
@@ -1042,18 +1094,23 @@ function renderDatasetDetails(data) {
   let metaHtml = "";
   if (data.metadata) {
     const m = data.metadata;
+    const cfg = m.config || {};
     metaHtml = `
       <div class="detail-row">
-        <span class="detail-label">Generator Seed</span>
-        <span class="detail-val font-mono">${m.seed ?? "N/A"}</span>
+        <span class="detail-label">Source</span>
+        <span class="detail-val font-mono">${escapeHtml(m.source ?? "N/A")}</span>
       </div>
       <div class="detail-row">
-        <span class="detail-label">Temperature</span>
-        <span class="detail-val font-mono">${m.temperature ?? "N/A"}</span>
+        <span class="detail-label">Clips</span>
+        <span class="detail-val font-mono">${m.clip_count ?? "N/A"}</span>
       </div>
       <div class="detail-row">
-        <span class="detail-label">Target Frames</span>
-        <span class="detail-val font-mono">${m.num_frames ? m.num_frames.toLocaleString() : "N/A"}</span>
+        <span class="detail-label">Duration</span>
+        <span class="detail-val font-mono">${m.duration_seconds_from_frames ? Number(m.duration_seconds_from_frames).toFixed(1) + "s" : "N/A"}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Seed / Temp</span>
+        <span class="detail-val font-mono">${cfg.seed ?? "N/A"} / ${cfg.temperature ?? "N/A"}</span>
       </div>
     `;
   }
@@ -1113,6 +1170,7 @@ async function startTraining() {
     learning_rate: Number($("trainLr").value),
     checkpoint_interval: Number($("checkpointInterval").value),
     metric_eval_interval: Number($("metricEvalInterval").value),
+    data_path: $("trainingDataset")?.value || state.dataset.selected || null,
     resume_checkpoint: $("resumeCheckpoint").value || null,
     final_teacher_forcing_ratio: Number($("teacherFinalRatio").value),
     teacher_decay_start_epoch: Number($("teacherDecayStartEpoch").value),

@@ -19,6 +19,12 @@ import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
 from facerig.models.gru import DEFAULT_INPUT_LAYOUT, FaceRigGRU
+from facerig.training.artifacts import (
+    DEFAULT_ARTIFACT_DIR,
+    DEFAULT_CHECKPOINT_PREFIX,
+    metrics_path_for_checkpoint,
+    new_artifact_paths,
+)
 from facerig.training.data import load_sequence_npz_dataset, split_indices
 
 
@@ -102,11 +108,16 @@ def build_training_config(args: argparse.Namespace) -> TrainingRunConfig:
     export_config = config_data.get("export", {})
 
     data_path = Path(args.data or synthetic_config.get("output_path", "data/synthetic/synthetic_face_rig.npz"))
-    checkpoint_path = Path(args.checkpoint or export_config.get("checkpoint_path", "models/facerig_gru.pt"))
-    metrics_path = Path(
-        args.metrics
-        or training_config.get("metrics_path", "models/facerig_gru_training_metrics.json")
-    )
+    if args.checkpoint:
+        checkpoint_path = Path(args.checkpoint)
+        metrics_path = Path(args.metrics) if args.metrics else metrics_path_for_checkpoint(checkpoint_path)
+    else:
+        artifact_paths = new_artifact_paths(
+            artifact_dir=export_config.get("artifact_dir", DEFAULT_ARTIFACT_DIR),
+            prefix=export_config.get("checkpoint_prefix", DEFAULT_CHECKPOINT_PREFIX),
+        )
+        checkpoint_path = artifact_paths.checkpoint
+        metrics_path = Path(args.metrics) if args.metrics else artifact_paths.metrics
     checkpoint_dir = Path(training_config.get("checkpoint_dir", "models/training_checkpoints"))
 
     return TrainingRunConfig(
@@ -484,6 +495,8 @@ def train_model(
             "data_path": str(config.data_path),
             "device": str(device),
             "training_config": _serializable_config(config),
+            "checkpoint_path": str(config.checkpoint_path),
+            "metrics_path": str(config.metrics_path),
             "run_id": run_id,
             "run_signature": run_signature,
             "checkpoint_dir": str(config.checkpoint_dir),
@@ -510,6 +523,8 @@ def train_model(
             "data_path": str(config.data_path),
             "device": str(device),
             "training_config": _serializable_config(config),
+            "checkpoint_path": str(config.checkpoint_path),
+            "metrics_path": str(config.metrics_path),
             "run_id": run_id,
             "run_signature": run_signature,
             "checkpoint_dir": str(config.checkpoint_dir),

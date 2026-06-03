@@ -27,6 +27,13 @@ from pydantic import BaseModel, Field
 import yaml
 
 from facerig.models.blendshapes import BLENDSHAPE_NAMES, EMOTION_NAMES
+from facerig.training.artifacts import (
+    DEFAULT_ARTIFACT_DIR,
+    DEFAULT_CHECKPOINT_PREFIX,
+    metrics_path_for_checkpoint,
+    new_artifact_paths,
+    onnx_path_for_checkpoint,
+)
 from facerig.training.evaluate import diagnosis_to_dict, evaluate_training
 from facerig.ui.inference import (
     blendshape_rows,
@@ -54,6 +61,7 @@ class InferenceRequest(BaseModel):
 
 
 class TrainingRequest(BaseModel):
+    data_path: str | None = None
     epochs: int = 400
     batch_size: int = 256
     learning_rate: float = 0.0005
@@ -212,6 +220,9 @@ def selected_device() -> str:
 def selected_model_path() -> Path:
     if app.state.model_path:
         return _project_path(str(app.state.model_path))
+    options = _model_options()
+    if options:
+        return Path(options[0]["path"])
     return _paths_from_config(_load_config())["checkpoint"]
 
 
@@ -395,11 +406,16 @@ def _run_inference(request: InferenceRequest) -> dict:
     }
 
 
+@app.get("/api/datasets")
+def datasets() -> dict:
+    return _dataset_payload()
+
+
 @app.get("/api/data")
-def data_info() -> dict:
+def data_info(path: str | None = None) -> dict:
     paths = _paths_from_config(_load_config())
-    data_path = paths["data"]
-    metadata_path = paths["synthetic_metadata"]
+    data_path = _resolve_dataset_path(path, paths["data"]) if path else paths["data"]
+    metadata_path = _metadata_path_for_dataset(data_path, paths["synthetic_metadata"])
     payload: dict[str, Any] = {
         "data_path": str(data_path),
         "metadata_path": str(metadata_path),
@@ -521,15 +537,22 @@ def train_start(request: TrainingRequest) -> dict:
     paths = _paths_from_config(config_data)
     model_config = config_data.get("model", {})
     training_config = config_data.get("training", {})
+    export_config = config_data.get("export", {})
     device_mode = selected_device()
     actual_device = _resolve_device_label(device_mode)
     if actual_device.startswith("error:"):
         raise HTTPException(status_code=400, detail=actual_device)
+    data_path = _resolve_dataset_path(request.data_path, paths["data"])
+    artifact_paths = new_artifact_paths(
+        ROOT,
+        export_config.get("artifact_dir", DEFAULT_ARTIFACT_DIR),
+        export_config.get("checkpoint_prefix", DEFAULT_CHECKPOINT_PREFIX),
+    )
 
     run_config = TrainingRunConfig(
-        data_path=paths["data"],
-        checkpoint_path=paths["checkpoint"],
-        metrics_path=paths["metrics"],
+        data_path=data_path,
+        checkpoint_path=artifact_paths.checkpoint,
+        metrics_path=artifact_paths.metrics,
         checkpoint_dir=paths["checkpoint_dir"],
         resume_checkpoint=Path(request.resume_checkpoint) if request.resume_checkpoint else None,
         checkpoint_interval=int(
@@ -637,7 +660,11 @@ def train_start(request: TrainingRequest) -> dict:
         ),
     )
     _start_training_job(run_config, actual_device)
-    return {"ok": True}
+    return {
+        "ok": True,
+        "checkpoint_path": str(artifact_paths.checkpoint),
+        "metrics_path": str(artifact_paths.metrics),
+    }
 
 
 @app.post("/api/train/stop")
@@ -700,10 +727,11 @@ def export(request: ExportRequest) -> dict:
     from facerig.training.export_onnx import export_onnx
 
     config = _load_config()
-    paths = _paths_from_config(config)
     opset = int(request.opset_version or config.get("export", {}).get("opset_version", 18))
+    checkpoint = selected_model_path()
+    output = onnx_path_for_checkpoint(checkpoint)
     try:
-        output_path = export_onnx(paths["checkpoint"], paths["onnx"], opset)
+        output_path = export_onnx(checkpoint, output, opset)
         model = onnx.load(output_path)
         onnx.checker.check_model(model)
     except Exception as exc:
@@ -781,6 +809,7 @@ def _paths_from_config(config: dict) -> dict[str, Path]:
         ),
         "checkpoint": _project_path(export_config.get("checkpoint_path", "models/facerig_gru.pt")),
         "onnx": _project_path(export_config.get("onnx_path", "models/facerig_gru.onnx")),
+        "artifact_dir": _project_path(export_config.get("artifact_dir", DEFAULT_ARTIFACT_DIR)),
         "metrics": _project_path(
             training_config.get("metrics_path", "models/facerig_gru_training_metrics.json")
         ),
@@ -788,6 +817,66 @@ def _paths_from_config(config: dict) -> dict[str, Path]:
             training_config.get("checkpoint_dir", "models/training_checkpoints")
         ),
     }
+
+
+def _dataset_payload(selected_path: str | Path | None = None) -> dict:
+    paths = _paths_from_config(_load_config())
+    selected = _resolve_dataset_path(selected_path, paths["data"]) if selected_path else paths["data"]
+    options = _dataset_options(selected)
+    if not selected.exists() and options:
+        selected = Path(options[0]["path"])
+    return {"selected": str(selected), "options": options}
+
+
+def _dataset_options(selected: Path) -> list[dict]:
+    options: list[dict] = []
+    for kind, directory in (("synthetic", ROOT / "data" / "synthetic"), ("processed", ROOT / "data" / "processed")):
+        if not directory.exists():
+            continue
+        for path in sorted(directory.glob("*.npz")):
+            options.append(_dataset_option(path, kind, path.resolve() == selected.resolve()))
+    return options
+
+
+def _dataset_option(path: Path, kind: str, selected: bool) -> dict:
+    payload = {
+        "path": str(path),
+        "name": path.name,
+        "kind": kind,
+        "selected": selected,
+        "size_mb": round(path.stat().st_size / 1048576, 3),
+        "frames": None,
+        "duration_seconds": None,
+    }
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            if "y" in data:
+                frames = int(data["y"].shape[0])
+                payload["frames"] = frames
+                payload["duration_seconds"] = round(frames / 30.0, 3)
+    except Exception:
+        pass
+    return payload
+
+
+def _resolve_dataset_path(value: str | Path | None, default: Path) -> Path:
+    path = _project_path(value) if value else default
+    allowed_roots = [ROOT / "data" / "synthetic", ROOT / "data" / "processed"]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Dataset not found: {path}")
+    if path.suffix.lower() != ".npz":
+        raise HTTPException(status_code=400, detail="Dataset must be a .npz file")
+    if path.resolve() == default.resolve():
+        return path
+    if not any(_is_relative_to(path, root) for root in allowed_roots):
+        raise HTTPException(status_code=400, detail="Dataset must be under data/synthetic or data/processed")
+    return path
+
+
+def _metadata_path_for_dataset(data_path: Path, fallback: Path) -> Path:
+    if data_path.resolve() == _paths_from_config(_load_config())["data"].resolve():
+        return fallback
+    return data_path.with_name(f"{data_path.stem}_metadata.json")
 
 
 def _model_payload() -> dict:
@@ -804,17 +893,23 @@ def _model_payload() -> dict:
 
 def _model_options() -> list[dict]:
     models_root = ROOT / "models"
-    paths = sorted(models_root.glob("*.pt"))
-    paths.extend(sorted((models_root / "training_checkpoints").glob("**/*.pt")))
+    trained_paths = [path for path in (models_root / "trained").glob("*.pt") if "legacy" not in path.stem.lower()]
+    root_paths = list(models_root.glob("*.pt"))
+    legacy_paths = list((models_root / "trained").glob("*legacy*.pt"))
+    candidate_groups = (
+        ("trained", sorted(trained_paths, key=_path_mtime, reverse=True)),
+        ("root", sorted(root_paths, key=lambda item: item.name.lower())),
+        ("legacy", sorted(legacy_paths, key=lambda item: item.name.lower())),
+    )
     seen: set[Path] = set()
     options = []
-    for path in paths:
-        resolved = path.resolve()
-        if resolved in seen or not _is_supported_model(path):
-            continue
-        seen.add(resolved)
-        group = "trained" if path.parent == models_root else "checkpoint"
-        options.append(_model_option(path, group))
+    for group, paths in candidate_groups:
+        for path in paths:
+            resolved = path.resolve()
+            if resolved in seen or not _is_supported_model(path):
+                continue
+            seen.add(resolved)
+            options.append(_model_option(path, group))
     return options
 
 
@@ -824,6 +919,8 @@ def _model_option(path: Path, group: str) -> dict:
         label = str(path.relative_to(ROOT))
     except ValueError:
         label = str(path)
+    metrics_path = metrics_path_for_checkpoint(path)
+    onnx_path = onnx_path_for_checkpoint(path)
     return {
         "path": str(path),
         "label": label,
@@ -831,7 +928,16 @@ def _model_option(path: Path, group: str) -> dict:
         "group": group,
         "size_mb": round(stat.st_size / (1024 * 1024), 3),
         "mtime": stat.st_mtime,
+        "metrics_path": str(metrics_path) if metrics_path.exists() else None,
+        "onnx_path": str(onnx_path) if onnx_path.exists() else None,
     }
+
+
+def _path_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _is_supported_model(path: Path) -> bool:
@@ -868,6 +974,7 @@ def _resolve_metrics_path(value: str | None, default: Path) -> Path:
 def _metrics_options(default: Path) -> list[dict]:
     models_root = ROOT / "models"
     paths = sorted(models_root.glob("*_training_metrics.json"))
+    paths.extend(sorted((models_root / "trained").glob("*_training_metrics.json")))
     paths.extend(sorted((models_root / "training_checkpoints").glob("**/*_training_metrics.json")))
     seen: set[Path] = set()
     options = []
@@ -881,7 +988,14 @@ def _metrics_options(default: Path) -> list[dict]:
             options.append(_metrics_option(path, selected=resolved == default_resolved))
         except OSError:
             continue
-    options.sort(key=lambda item: (item["group"], item["model_name"].lower(), item["name"].lower()))
+    group_rank = {"trained": 0, "selected": 1, "legacy": 2, "metrics": 3, "checkpoint": 4}
+    options.sort(
+        key=lambda item: (
+            group_rank.get(item["group"], 9),
+            -float(item.get("mtime", 0.0)),
+            item["model_name"].lower(),
+        )
+    )
     return options
 
 
@@ -890,7 +1004,16 @@ def _metrics_option(path: Path, selected: bool = False) -> dict:
     training_config = data.get("training_config") or {}
     checkpoint_path = training_config.get("checkpoint_path")
     model_name = Path(checkpoint_path).name if checkpoint_path else path.name.replace("_training_metrics.json", ".pt")
-    group = "selected" if selected else ("checkpoint" if "training_checkpoints" in path.parts else "metrics")
+    if selected:
+        group = "selected"
+    elif "training_checkpoints" in path.parts:
+        group = "checkpoint"
+    elif "legacy" in path.stem.lower():
+        group = "legacy"
+    elif "trained" in path.parts:
+        group = "trained"
+    else:
+        group = "metrics"
     try:
         label = str(path.relative_to(ROOT))
     except ValueError:
@@ -903,12 +1026,21 @@ def _metrics_option(path: Path, selected: bool = False) -> dict:
         "group": group,
         "completed_epochs": data.get("completed_epochs"),
         "best_val_loss": data.get("best_val_loss"),
+        "mtime": path.stat().st_mtime,
     }
 
 
 def _project_path(value: str | Path) -> Path:
     path = Path(value)
     return path if path.is_absolute() else ROOT / path
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 def _load_config(path: Path | None = None) -> dict:

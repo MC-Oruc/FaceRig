@@ -11,6 +11,7 @@ from torch import nn
 import yaml
 
 from facerig.models.gru import FaceRigGRU
+from facerig.training.artifacts import onnx_path_for_checkpoint
 
 
 class _OnnxGRUWrapper(nn.Module):
@@ -32,7 +33,12 @@ def main() -> None:
     config_data = _load_yaml(args.config)
     export_config = config_data.get("export", {})
     checkpoint_path = Path(args.checkpoint or export_config.get("checkpoint_path", "models/facerig_gru.pt"))
-    output_path = Path(args.output or export_config.get("onnx_path", "models/facerig_gru.onnx"))
+    if args.output:
+        output_path = Path(args.output)
+    elif args.checkpoint:
+        output_path = onnx_path_for_checkpoint(checkpoint_path)
+    else:
+        output_path = Path(export_config.get("onnx_path", "models/facerig_gru.onnx"))
     opset_version = int(args.opset or export_config.get("opset_version", 18))
     export_onnx(checkpoint_path, output_path, opset_version)
 

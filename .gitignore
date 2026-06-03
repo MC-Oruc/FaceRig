@@ -24,6 +24,7 @@ Thumbs.db
 !.env.example
 
 # Temporary data
+data/raw/
 data/tmp/
 data/**/tmp/
 data/**/*.tmp

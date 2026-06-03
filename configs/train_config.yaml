@@ -66,4 +66,6 @@ training:
 export:
   checkpoint_path: models/facerig_gru.pt
   onnx_path: models/facerig_gru.onnx
+  artifact_dir: models/trained
+  checkpoint_prefix: facerig_gru
   opset_version: 18

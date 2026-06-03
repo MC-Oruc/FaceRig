@@ -131,6 +131,7 @@
           <div class="train-left">
             <div class="form-subhead">Run Kurulumu</div>
             <div class="train-form">
+              <div class="input-group"><label>Dataset</label><select id="trainingDataset"><option value="">Yükleniyor...</option></select></div>
               <div class="input-group"><label>Epochs</label><input id="trainEpochs" type="number" min="1" max="5000" value="3000"></div>
               <div class="input-group"><label>Batch Size</label><input id="trainBatch" type="number" min="1" max="8192" value="256"></div>
               <div class="input-group"><label>Learning Rate</label><input id="trainLr" type="number" min="0.000001" max="1" value="0.0005" step="0.0001"></div>
@@ -265,6 +266,6 @@
     }
   </script>
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <script src="/static/app.js?v=20260518-tr-ui"></script>
+          <script src="/static/app.js?v=20260603-model-selector"></script>
 </body>
 </html>

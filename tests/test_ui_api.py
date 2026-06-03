@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
+import numpy as np
 import torch
 import yaml
 
@@ -22,7 +23,13 @@ class UIApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        self.old_root = ui_app.ROOT
         self.old_config_path = ui_app.CONFIG_PATH
+        self.old_start_training_job = ui_app._start_training_job
+        self.old_model_path = ui_app.app.state.model_path
+        ui_app.ROOT = self.root
+        ui_app.app.state.model_path = None
+        ui_app._checkpoint_model_type.cache_clear()
         model = FaceRigGRU()
         self.checkpoint_path = self.root / "facerig_gru.pt"
         torch.save(
@@ -55,7 +62,11 @@ class UIApiTests(unittest.TestCase):
         self.client = TestClient(ui_app.app)
 
     def tearDown(self) -> None:
+        ui_app.ROOT = self.old_root
         ui_app.CONFIG_PATH = self.old_config_path
+        ui_app._start_training_job = self.old_start_training_job
+        ui_app.app.state.model_path = self.old_model_path
+        ui_app._checkpoint_model_type.cache_clear()
         self.tmp.cleanup()
 
     def test_index_and_status(self) -> None:
@@ -110,6 +121,77 @@ class UIApiTests(unittest.TestCase):
         self.assertEqual(data.status_code, 200)
         self.assertEqual(metrics.status_code, 200)
 
+    def test_datasets_endpoint_lists_synthetic_and_processed(self) -> None:
+        synthetic = self.root / "data" / "synthetic" / "synthetic_face_rig.npz"
+        processed = self.root / "data" / "processed" / "beat_facerig_200k.npz"
+        _write_npz(synthetic, rows=8)
+        _write_npz(processed, rows=12)
+
+        response = self.client.get("/api/datasets")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        names = {item["name"] for item in payload["options"]}
+        kinds = {item["kind"] for item in payload["options"]}
+        self.assertIn("synthetic_face_rig.npz", names)
+        self.assertIn("beat_facerig_200k.npz", names)
+        self.assertIn("synthetic", kinds)
+        self.assertIn("processed", kinds)
+
+    def test_train_start_uses_selected_dataset_path(self) -> None:
+        selected = self.root / "data" / "processed" / "beat_facerig_200k.npz"
+        _write_npz(selected, rows=128)
+        captured = {}
+
+        def fake_start_training_job(config, actual_device):
+            captured["data_path"] = config.data_path
+            captured["checkpoint_path"] = config.checkpoint_path
+            captured["metrics_path"] = config.metrics_path
+            captured["device"] = actual_device
+
+        ui_app._start_training_job = fake_start_training_job
+
+        response = self.client.post(
+            "/api/train/start",
+            json={
+                "data_path": str(selected),
+                "epochs": 1,
+                "batch_size": 2,
+                "learning_rate": 0.0005,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(captured["data_path"], selected)
+        self.assertEqual(captured["checkpoint_path"].parent, self.root / "models" / "trained")
+        self.assertTrue(captured["checkpoint_path"].name.startswith("facerig_gru_"))
+        self.assertEqual(
+            captured["metrics_path"].name,
+            f"{captured['checkpoint_path'].stem}_training_metrics.json",
+        )
+
+    def test_models_endpoint_lists_trained_and_legacy_models(self) -> None:
+        trained = self.root / "models" / "trained" / "facerig_gru_20260603-092700.pt"
+        root_model = self.root / "models" / "facerig_gru.pt"
+        legacy = self.root / "models" / "trained" / "facerig_gru_legacy_git.pt"
+        _write_model(trained)
+        _write_model(root_model)
+        _write_model(legacy)
+
+        response = self.client.get("/api/models")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        groups = {item["name"]: item["group"] for item in payload["options"]}
+        self.assertEqual(groups["facerig_gru_20260603-092700.pt"], "trained")
+        self.assertEqual(groups["facerig_gru.pt"], "root")
+        self.assertEqual(groups["facerig_gru_legacy_git.pt"], "legacy")
+        self.assertEqual(Path(payload["selected"]), trained)
+
+        selected = self.client.post("/api/models/select", json={"path": str(legacy)})
+        self.assertEqual(selected.status_code, 200)
+        self.assertEqual(Path(selected.json()["selected"]), legacy)
+
     def test_diagnosis_endpoint(self) -> None:
         response = self.client.get("/api/diagnosis")
 
@@ -152,3 +234,23 @@ class UIApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _write_npz(path: Path, rows: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(
+        path,
+        X=np.zeros((rows, 35), dtype=np.float32),
+        y=np.zeros((rows, 24), dtype=np.float32),
+        sequence_ids=np.zeros(rows, dtype=np.int32),
+        frame_ids=np.arange(rows, dtype=np.int32),
+    )
+
+
+def _write_model(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    model = FaceRigGRU()
+    torch.save(
+        {"model_state_dict": model.state_dict(), "model_config": model.config_dict()},
+        path,
+    )

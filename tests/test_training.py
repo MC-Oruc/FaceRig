@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -17,6 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from facerig.models.gru import FaceRigGRU
 from facerig.synthetic.dataset import SyntheticGenerationConfig, generate_dataset, save_dataset
+from facerig.training.artifacts import metrics_path_for_checkpoint, new_artifact_paths
 from facerig.training.data import load_npz_dataset, load_sequence_npz_dataset
 from facerig.training.evaluate import evaluate_training
 from facerig.training.export_onnx import export_onnx
@@ -25,12 +27,60 @@ from facerig.training.train import (
     _automatic_stop_reason,
     _run_signature,
     _teacher_forcing_ratio,
+    build_training_config,
     list_training_checkpoints,
     train_model,
 )
 
 
 class TrainingTests(unittest.TestCase):
+    def test_new_artifact_paths_use_timestamp_and_avoid_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = new_artifact_paths(root, "models/trained", timestamp="20260603-120000")
+            first.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            first.checkpoint.write_bytes(b"exists")
+
+            second = new_artifact_paths(root, "models/trained", timestamp="20260603-120000")
+
+        self.assertEqual(first.checkpoint.name, "facerig_gru_20260603-120000.pt")
+        self.assertEqual(second.checkpoint.name, "facerig_gru_20260603-120000_01.pt")
+        self.assertEqual(second.metrics, metrics_path_for_checkpoint(second.checkpoint))
+
+    def test_build_training_config_defaults_to_timestamped_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = root / "train_config.yaml"
+            artifact_dir = root / "models" / "trained"
+            config_path.write_text(
+                "export:\n"
+                f"  artifact_dir: {artifact_dir.as_posix()}\n"
+                "  checkpoint_prefix: facerig_gru\n"
+                "training:\n"
+                "  checkpoint_dir: models/training_checkpoints\n",
+                encoding="utf-8",
+            )
+            args = SimpleNamespace(
+                config=str(config_path),
+                data=None,
+                checkpoint=None,
+                metrics=None,
+                checkpoint_dir=None,
+                checkpoint_interval=None,
+                resume=None,
+                epochs=1,
+                batch_size=2,
+                lr=None,
+                device="cpu",
+            )
+
+            config = build_training_config(args)
+
+        self.assertEqual(config.checkpoint_path.parent, artifact_dir)
+        self.assertTrue(config.checkpoint_path.name.startswith("facerig_gru_"))
+        self.assertEqual(config.checkpoint_path.suffix, ".pt")
+        self.assertEqual(config.metrics_path, metrics_path_for_checkpoint(config.checkpoint_path))
+
     def test_gru_shape_range_and_step_bound(self) -> None:
         model = FaceRigGRU(max_step=0.05, reference_dt=0.05)
         values = torch.zeros(4, 35)
