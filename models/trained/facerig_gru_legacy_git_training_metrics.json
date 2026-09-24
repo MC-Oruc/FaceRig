@@ -1,11 +1,11 @@
 {
-  "data_path": "C:\\Users\\LOKMAN\\Desktop\\personalProjects\\FaceRig\\data\\synthetic\\synthetic_face_rig.npz",
+  "data_path": "data/synthetic/synthetic_face_rig.npz",
   "device": "cuda",
   "training_config": {
-    "data_path": "C:\\Users\\LOKMAN\\Desktop\\personalProjects\\FaceRig\\data\\synthetic\\synthetic_face_rig.npz",
-    "checkpoint_path": "Q:\\Projects\\FaceRig\\models\\trained\\facerig_gru_legacy_git.pt",
-    "metrics_path": "Q:\\Projects\\FaceRig\\models\\trained\\facerig_gru_legacy_git_training_metrics.json",
-    "checkpoint_dir": "C:\\Users\\LOKMAN\\Desktop\\personalProjects\\FaceRig\\models\\training_checkpoints",
+    "data_path": "data/synthetic/synthetic_face_rig.npz",
+    "checkpoint_path": "models/trained/facerig_gru_legacy_git.pt",
+    "metrics_path": "models/trained/facerig_gru_legacy_git_training_metrics.json",
+    "checkpoint_dir": "models/training_checkpoints",
     "resume_checkpoint": null,
     "checkpoint_interval": 10,
     "input_size": 35,
@@ -45,9 +45,9 @@
   },
   "run_id": "run_20260519-071953_b471a275a0",
   "run_signature": "b471a275a024e1c3d36686e23ed358f451a0f8a27ae1a3250abd782408879588",
-  "checkpoint_dir": "C:\\Users\\LOKMAN\\Desktop\\personalProjects\\FaceRig\\models\\training_checkpoints",
+  "checkpoint_dir": "models/training_checkpoints",
   "resume_checkpoint": null,
-  "last_training_checkpoint": "C:\\Users\\LOKMAN\\Desktop\\personalProjects\\FaceRig\\models\\training_checkpoints\\run_20260519-071953_b471a275a0\\epoch_3000.pt",
+  "last_training_checkpoint": "models/training_checkpoints/run_20260519-071953_b471a275a0/epoch_3000.pt",
   "epochs": 3000,
   "completed_epochs": 3000,
   "train_size": 2076,
@@ -84082,6 +84082,6 @@
       "val_range_loss": 5.612555469269864e-07
     }
   ],
-  "checkpoint_path": "Q:\\Projects\\FaceRig\\models\\trained\\facerig_gru_legacy_git.pt",
-  "metrics_path": "Q:\\Projects\\FaceRig\\models\\trained\\facerig_gru_legacy_git_training_metrics.json"
+  "checkpoint_path": "models/trained/facerig_gru_legacy_git.pt",
+  "metrics_path": "models/trained/facerig_gru_legacy_git_training_metrics.json"
 }

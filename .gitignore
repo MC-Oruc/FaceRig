@@ -30,8 +30,15 @@ data/**/tmp/
 data/**/*.tmp
 data/**/*.cache
 
+# Reproducible generated datasets
+data/processed/beat_facerig_200k.npz
+data/processed/beat_facerig_200k_metadata.json
+data/synthetic/synthetic_face_rig.npz
+data/synthetic/synthetic_face_rig_metadata.json
+
 # Temporary model outputs
 models/checkpoints/
+models/training_checkpoints/
 models/tmp/
 models/**/*.tmp
 models/**/*.cache

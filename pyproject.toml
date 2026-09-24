@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "facerig"
 version = "0.1.0"
-description = "Training, synthetic data, extraction, and UI tools for parameter based NPC face rig experiments."
+description = "PyTorch workspace for emotion-driven facial rigging, GRU training, ONNX export, and a local 3D preview dashboard."
 requires-python = ">=3.14"
 dependencies = [
   "fastapi>=0.120",
