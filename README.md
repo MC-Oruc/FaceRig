@@ -77,4 +77,4 @@ Earlier GRU and MLP artifacts are retained under `models/` for reference. Traini
 
 ## License
 
-Copyright 2026 MC Oruç. FaceRig's original code and model artifacts are licensed under the [Apache License 2.0](LICENSE). Third-party dependencies and datasets retain their own license terms.
+Copyright 2026 MC Oruç. FaceRig's original code and model artifacts are licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE). Third-party dependencies and datasets retain their own license terms.

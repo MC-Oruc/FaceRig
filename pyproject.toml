@@ -5,6 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "facerig"
 version = "0.1.0"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 description = "PyTorch workspace for emotion-driven facial rigging, GRU training, ONNX export, and a local 3D preview dashboard."
 requires-python = ">=3.14"
 dependencies = [
